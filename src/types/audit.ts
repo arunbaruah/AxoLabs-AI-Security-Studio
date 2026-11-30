@@ -244,3 +244,31 @@ export interface PreflightCheckResult {
 }
 
 export type ByokProvider = "gemini" | "openai" | "anthropic";
+
+export type LlmProviderMode = "localsidecar" | "gemini" | "openai" | "anthropic";
+
+export interface SidecarStatus {
+  running: boolean;
+  host: string;
+  port: number | null;
+  backend: string;
+  binary_path: string | null;
+  model_path: string | null;
+}
+
+export interface StructuredRemediation {
+  finding_id: string;
+  plain_english_risk: string;
+  impact_summary: string;
+  safe_command: string | null;
+  dry_run_command: string | null;
+  manual_steps: string[];
+  provider_used: string;
+}
+
+export interface ExecutiveBrief {
+  summary: string;
+  top_priorities: string[];
+  provider_used: string;
+  redacted_payload_verified: boolean;
+}

@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod collectors;
 pub mod db;
 pub mod engine;

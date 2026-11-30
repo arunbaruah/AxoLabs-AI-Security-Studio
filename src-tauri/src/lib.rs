@@ -1,5 +1,11 @@
-pub use aegis_core::{collectors, db, engine, error};
+pub use aegis_core::{ai, collectors, db, engine, error};
 
+use aegis_core::ai::llm_client::{
+    explain_findings_local, synthesize_executive_brief_byok, ExecutiveBrief, LlmProviderMode,
+    StructuredRemediation,
+};
+use aegis_core::ai::redactor::{FourStageRedactor, RedactionContext, TokenVault};
+use aegis_core::ai::sidecar::{LlamaSidecarManager, SidecarStatus};
 use aegis_core::collectors::{run_phase1_collectors, Phase1Telemetry, ScanProgress};
 use aegis_core::db::{
     new_uuid_v7, AssetRecord, AttackPathRecord, DatabaseManager, DbStatus, FindingRecord,
@@ -12,7 +18,7 @@ use aegis_core::error::AppError;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 #[derive(Debug, Serialize)]
 pub struct IpcError {
@@ -31,6 +37,7 @@ impl From<AppError> for IpcError {
 
 pub struct AppState {
     pub db: Mutex<DatabaseManager>,
+    pub sidecar: tokio::sync::Mutex<LlamaSidecarManager>,
     pub data_dir: PathBuf,
 }
 
@@ -49,6 +56,25 @@ pub struct ScanDetailsResponse {
     pub assets: Vec<AssetRecord>,
     pub findings: Vec<FindingRecord>,
     pub attack_paths: Vec<AttackPathRecord>,
+}
+
+fn current_redaction_context() -> RedactionContext {
+    let username = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_else(|_| "unknown".to_string());
+    let hostname = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "localhost".to_string());
+    let home_dir = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_default();
+
+    RedactionContext {
+        username,
+        hostname,
+        home_dir,
+        extra_secrets: Vec::new(),
+    }
 }
 
 #[tauri::command]
@@ -274,9 +300,117 @@ fn list_scan_assets(
     Ok(db.list_assets_for_scan(&scan_id)?)
 }
 
+#[tauri::command]
+async fn get_sidecar_status(state: State<'_, AppState>) -> Result<SidecarStatus, IpcError> {
+    let mut sc = state.sidecar.lock().await;
+    Ok(sc.status())
+}
+
+#[tauri::command]
+async fn start_local_sidecar(
+    state: State<'_, AppState>,
+    binary_path: String,
+    model_path: String,
+    use_gpu: bool,
+) -> Result<SidecarStatus, IpcError> {
+    let mut sc = state.sidecar.lock().await;
+    Ok(sc
+        .start(PathBuf::from(binary_path), PathBuf::from(model_path), use_gpu)
+        .await?)
+}
+
+#[tauri::command]
+async fn stop_local_sidecar(state: State<'_, AppState>) -> Result<SidecarStatus, IpcError> {
+    let mut sc = state.sidecar.lock().await;
+    sc.stop();
+    Ok(sc.status())
+}
+
+#[tauri::command]
+async fn explain_scan_findings(
+    state: State<'_, AppState>,
+    scan_id: String,
+    finding_ids: Option<Vec<String>>,
+) -> Result<Vec<StructuredRemediation>, IpcError> {
+    let findings = {
+        let db = state.db.lock().map_err(|_| IpcError {
+            code: "LOCK_POISONED".to_string(),
+            message: "Database lock poisoned".to_string(),
+        })?;
+        let mut all = db.list_findings_for_scan(&scan_id)?;
+        if let Some(ids) = finding_ids {
+            all.retain(|f| ids.contains(&f.finding_id));
+        }
+        all
+    };
+
+    let endpoint = {
+        let mut sc = state.sidecar.lock().await;
+        if sc.status().running {
+            sc.endpoint_url()
+        } else {
+            None
+        }
+    };
+
+    let ctx = current_redaction_context();
+    let explanations = explain_findings_local(endpoint.as_deref(), &findings, &ctx).await?;
+
+    {
+        let db = state.db.lock().map_err(|_| IpcError {
+            code: "LOCK_POISONED".to_string(),
+            message: "Database lock poisoned".to_string(),
+        })?;
+        for exp in &explanations {
+            db.update_finding_ai_enrichment(
+                &exp.finding_id,
+                &exp.plain_english_risk,
+                exp.safe_command.as_deref(),
+            )?;
+        }
+    }
+
+    Ok(explanations)
+}
+
+#[tauri::command]
+async fn synthesize_executive_brief(
+    state: State<'_, AppState>,
+    scan_id: String,
+    provider: LlmProviderMode,
+    api_key: String,
+) -> Result<ExecutiveBrief, IpcError> {
+    let (score, findings) = {
+        let db = state.db.lock().map_err(|_| IpcError {
+            code: "LOCK_POISONED".to_string(),
+            message: "Database lock poisoned".to_string(),
+        })?;
+        let scans = db.list_scans()?;
+        let score = scans
+            .into_iter()
+            .find(|s| s.scan_id == scan_id)
+            .and_then(|s| s.overall_score)
+            .unwrap_or(100);
+        let findings = db.list_findings_for_scan(&scan_id)?;
+        (score, findings)
+    };
+
+    let ctx = current_redaction_context();
+    Ok(synthesize_executive_brief_byok(&provider, &api_key, score, &findings, &ctx).await?)
+}
+
+#[tauri::command]
+fn redact_preview(input: String) -> Result<String, IpcError> {
+    let ctx = current_redaction_context();
+    let mut vault = TokenVault::new();
+    let redacted = FourStageRedactor::redact(&input, &ctx, &mut vault);
+    vault.wipe();
+    Ok(redacted)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -297,6 +431,7 @@ pub fn run() {
 
             app.manage(AppState {
                 db: Mutex::new(db),
+                sidecar: tokio::sync::Mutex::new(LlamaSidecarManager::new()),
                 data_dir,
             });
             Ok(())
@@ -315,9 +450,29 @@ pub fn run() {
             delete_suppression,
             list_suppressions,
             list_scan_assets,
+            get_sidecar_status,
+            start_local_sidecar,
+            stop_local_sidecar,
+            explain_scan_findings,
+            synthesize_executive_brief,
+            redact_preview,
         ])
-        .run(tauri::generate_context!())
-        .unwrap_or_else(|e| {
-            eprintln!("Fatal Tauri runtime error: {e}");
-        });
+        .build(tauri::generate_context!());
+
+    match app {
+        Ok(app) => {
+            app.run(|app_handle, event| {
+                if let RunEvent::Exit = event {
+                    if let Some(state) = app_handle.try_state::<AppState>() {
+                        if let Ok(mut sc) = state.sidecar.try_lock() {
+                            sc.stop();
+                        }
+                    }
+                }
+            });
+        }
+        Err(e) => {
+            eprintln!("Fatal Tauri build error: {e}");
+        }
+    }
 }

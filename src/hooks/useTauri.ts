@@ -6,13 +6,17 @@ import type {
   ByokProvider,
   DbStatus,
   DriftDiff,
+  ExecutiveBrief,
   FullAuditResult,
   HealthCheckResponse,
+  LlmProviderMode,
   Phase1Telemetry,
   PreflightCheckResult,
   ScanDetailsResponse,
   ScanProgressEvent,
   ScanRecord,
+  SidecarStatus,
+  StructuredRemediation,
   SuppressionRecord,
 } from "../types/audit";
 
@@ -78,6 +82,52 @@ export async function invokeDeleteSuppression(fingerprint: string): Promise<void
 
 export async function invokeListSuppressions(): Promise<SuppressionRecord[]> {
   return invoke<SuppressionRecord[]>("list_suppressions");
+}
+
+export async function invokeGetSidecarStatus(): Promise<SidecarStatus> {
+  return invoke<SidecarStatus>("get_sidecar_status");
+}
+
+export async function invokeStartLocalSidecar(
+  binaryPath: string,
+  modelPath: string,
+  useGpu: boolean
+): Promise<SidecarStatus> {
+  return invoke<SidecarStatus>("start_local_sidecar", {
+    binaryPath,
+    modelPath,
+    useGpu,
+  });
+}
+
+export async function invokeStopLocalSidecar(): Promise<SidecarStatus> {
+  return invoke<SidecarStatus>("stop_local_sidecar");
+}
+
+export async function invokeExplainScanFindings(
+  scanId: string,
+  findingIds?: string[]
+): Promise<StructuredRemediation[]> {
+  return invoke<StructuredRemediation[]>("explain_scan_findings", {
+    scanId,
+    findingIds: findingIds ?? null,
+  });
+}
+
+export async function invokeSynthesizeExecutiveBrief(
+  scanId: string,
+  provider: LlmProviderMode,
+  apiKey: string
+): Promise<ExecutiveBrief> {
+  return invoke<ExecutiveBrief>("synthesize_executive_brief", {
+    scanId,
+    provider,
+    apiKey,
+  });
+}
+
+export async function invokeRedactPreview(input: string): Promise<string> {
+  return invoke<string>("redact_preview", { input });
 }
 
 export async function invokeListScanAssets(scanId: string): Promise<AssetRecord[]> {

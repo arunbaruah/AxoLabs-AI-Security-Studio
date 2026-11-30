@@ -5,7 +5,7 @@
 - [x] Phase 1: Core Read-Only Telemetry Collectors (OS, Network & Software)
 - [x] Phase 2: AI Agent, MCP, Local LLM & Safe Model Scanners
 - [x] Phase 3: Deterministic Rule Engine, Threat Intel & Attack Path Correlation
-- [ ] Phase 4: Pre-Flight Redaction Pipeline & Hybrid AI Reasoning Layer
+- [x] Phase 4: Pre-Flight Redaction Pipeline & Hybrid AI Reasoning Layer
 - [ ] Phase 5: Production React UI, Pre-Flight Checker & Export Engine
 
 ## Phase Logs
@@ -24,13 +24,17 @@
 
 ### Phase 3: Deterministic Rule Engine, Threat Intel & Attack Path Correlation — `[x] COMPLETED`
 - **Timestamp:** 2026-11-30T07:15:30+05:30
+- **Verification:** `cargo check --workspace`, `cargo clippy --workspace -- -D warnings`, `cargo test --workspace` (28/28 passed), `npm.cmd run typecheck`, `npm.cmd run build`.
+
+### Phase 4: Pre-Flight Redaction Pipeline & Hybrid AI Reasoning Layer — `[x] COMPLETED`
+- **Timestamp:** 2026-11-30T07:20:00+05:30
 - **Files Created/Modified:**
-  - `src-tauri/rules/ai_mcp_agents.yaml`, `ai_endpoints_models.yaml`, `secrets_patterns.yaml`, `os_cis.yaml`, `attack_paths.yaml`
-  - `crates/aegis-core/Cargo.toml` (added `semver`), `crates/aegis-core/src/lib.rs`, `crates/aegis-core/src/db/mod.rs`
-  - `crates/aegis-core/src/engine/mod.rs`, `rule_evaluator.rs`, `cve_matcher.rs`, `risk_scorer.rs`, `attack_path.rs`, `drift_engine.rs`
-  - `src-tauri/src/lib.rs`, `src/types/audit.ts`, `src/hooks/useTauri.ts`
+  - `crates/aegis-core/src/lib.rs`
+  - `crates/aegis-core/src/ai/mod.rs`, `redactor.rs` (4-stage redactor, ephemeral `TokenVault`, Zero-Leak Assertion gate), `command_linter.rs` (destructive denylist linter), `sidecar.rs` (127.0.0.1 ephemeral-port `llama-server` lifecycle), `llm_client.rs` (structured JSON schema local client + BYOK Gemini/OpenAI/Anthropic client with automatic local fallback)
+  - `src-tauri/Cargo.toml`, `src-tauri/src/lib.rs` (Phase 4 IPC commands + `RunEvent::Exit` sidecar cleanup)
+  - `src/types/audit.ts`, `src/hooks/useTauri.ts`
 - **Verification:**
   - `cargo check --workspace`: passed (0 errors)
   - `cargo clippy --workspace -- -D warnings`: passed (0 warnings)
-  - `cargo test --workspace`: 28/28 Rust tests passed (7 new Phase 3 tests covering embedded YAML rule loading & MCP matching, pre-flight MCP/`SKILL.md` checker, offline CVE/KEV matching, risk score + suppressions + KEV boost, `AP-001` & `AP-002` Lethal Trifecta attack paths, drift diffing, and end-to-end two-scan drift integration)
+  - `cargo test --workspace`: 33/33 Rust tests passed (5 new Phase 4 tests covering 4-stage redaction + loopback preservation + rehydration + vault wipe, zero-leak violation blocking, destructive command linter, loopback-only sidecar launch args, and async mock `llama-server` structured JSON + linter integration)
   - `npm.cmd run typecheck` & `npm.cmd run build`: passed (0 errors)
