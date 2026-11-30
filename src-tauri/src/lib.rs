@@ -1,7 +1,13 @@
-pub use aegis_core::{collectors, db, error};
+pub use aegis_core::{collectors, db, engine, error};
 
-use aegis_core::collectors::{run_all_collectors, run_phase1_collectors, FullTelemetry, Phase1Telemetry};
-use aegis_core::db::{new_uuid_v7, AssetRecord, DatabaseManager, DbStatus, ScanRecord};
+use aegis_core::collectors::{run_phase1_collectors, Phase1Telemetry, ScanProgress};
+use aegis_core::db::{
+    new_uuid_v7, AssetRecord, AttackPathRecord, DatabaseManager, DbStatus, FindingRecord,
+    ScanRecord, SuppressionRecord,
+};
+use aegis_core::engine::drift_engine::{compute_scan_diff, DriftDiff};
+use aegis_core::engine::rule_evaluator::{check_preflight_content, PreflightCheckResult};
+use aegis_core::engine::{evaluate_and_persist_scan, run_full_audit_pipeline, FullAuditResult};
 use aegis_core::error::AppError;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -35,6 +41,14 @@ pub struct HealthCheckResponse {
     pub host_os: String,
     pub privileged: bool,
     pub db_status: DbStatus,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ScanDetailsResponse {
+    pub scan: ScanRecord,
+    pub assets: Vec<AssetRecord>,
+    pub findings: Vec<FindingRecord>,
+    pub attack_paths: Vec<AttackPathRecord>,
 }
 
 #[tauri::command]
@@ -109,42 +123,143 @@ async fn collect_core_telemetry(
 }
 
 #[tauri::command]
-async fn collect_full_telemetry(
+async fn start_full_audit(
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<FullTelemetry, IpcError> {
-    let scan_id = new_uuid_v7();
-    let started_at = chrono::Utc::now().timestamp();
-
-    let telemetry = run_all_collectors(&scan_id, Vec::new(), |progress| {
+) -> Result<FullAuditResult, IpcError> {
+    let (started_at, telemetry) = run_full_audit_pipeline(Vec::new(), |progress| {
         let _ = app.emit("scan:progress", progress);
     })
     .await?;
 
-    let scan = ScanRecord {
-        scan_id: scan_id.clone(),
-        started_at,
-        completed_at: Some(chrono::Utc::now().timestamp()),
-        status: "COMPLETED".to_string(),
-        host_os: telemetry.os.host_os.clone(),
-        os_version: telemetry.os.os_version.clone(),
-        kernel_version: telemetry.os.kernel_version.clone(),
-        overall_score: None,
-        critical_count: 0,
-        high_count: 0,
-        medium_count: 0,
-        low_count: 0,
-        report_sha256: None,
+    let result = {
+        let mut db = state.db.lock().map_err(|_| IpcError {
+            code: "LOCK_POISONED".to_string(),
+            message: "Database lock poisoned".to_string(),
+        })?;
+        evaluate_and_persist_scan(&mut db, started_at, &telemetry)?
     };
 
-    let mut db = state.db.lock().map_err(|_| IpcError {
+    let _ = app.emit(
+        "scan:progress",
+        ScanProgress {
+            phase: "COMPLETE".to_string(),
+            percent: 100,
+            message: format!(
+                "Audit complete: score {}/100 ({} findings, {} attack paths)",
+                result.risk_summary.overall_score,
+                result.findings.len(),
+                result.attack_paths.len()
+            ),
+        },
+    );
+
+    Ok(result)
+}
+
+#[tauri::command]
+fn get_scan_history(state: State<'_, AppState>) -> Result<Vec<ScanRecord>, IpcError> {
+    let db = state.db.lock().map_err(|_| IpcError {
         code: "LOCK_POISONED".to_string(),
         message: "Database lock poisoned".to_string(),
     })?;
-    db.insert_scan(&scan)?;
-    db.insert_assets(&telemetry.assets)?;
+    Ok(db.list_scans()?)
+}
 
-    Ok(telemetry)
+#[tauri::command]
+fn get_scan_details(
+    state: State<'_, AppState>,
+    scan_id: String,
+) -> Result<ScanDetailsResponse, IpcError> {
+    let db = state.db.lock().map_err(|_| IpcError {
+        code: "LOCK_POISONED".to_string(),
+        message: "Database lock poisoned".to_string(),
+    })?;
+    let scans = db.list_scans()?;
+    let scan = scans
+        .into_iter()
+        .find(|s| s.scan_id == scan_id)
+        .ok_or_else(|| IpcError {
+            code: "NOT_FOUND".to_string(),
+            message: format!("Scan {scan_id} not found"),
+        })?;
+    let assets = db.list_assets_for_scan(&scan_id)?;
+    let findings = db.list_findings_for_scan(&scan_id)?;
+    let attack_paths = db.list_attack_paths_for_scan(&scan_id)?;
+    Ok(ScanDetailsResponse {
+        scan,
+        assets,
+        findings,
+        attack_paths,
+    })
+}
+
+#[tauri::command]
+fn get_scan_diff(
+    state: State<'_, AppState>,
+    baseline_scan_id: String,
+    current_scan_id: String,
+) -> Result<DriftDiff, IpcError> {
+    let db = state.db.lock().map_err(|_| IpcError {
+        code: "LOCK_POISONED".to_string(),
+        message: "Database lock poisoned".to_string(),
+    })?;
+    Ok(compute_scan_diff(&db, &baseline_scan_id, &current_scan_id)?)
+}
+
+#[tauri::command]
+fn check_preflight_mcp(
+    file_name: String,
+    content: String,
+) -> Result<PreflightCheckResult, IpcError> {
+    Ok(check_preflight_content(&file_name, &content)?)
+}
+
+#[tauri::command]
+fn upsert_suppression(
+    state: State<'_, AppState>,
+    fingerprint: String,
+    status: String,
+    justification: String,
+    expires_at: Option<i64>,
+) -> Result<(), IpcError> {
+    if justification.trim().is_empty() {
+        return Err(IpcError {
+            code: "VALIDATION_ERROR".to_string(),
+            message: "Suppression justification is mandatory".to_string(),
+        });
+    }
+    let db = state.db.lock().map_err(|_| IpcError {
+        code: "LOCK_POISONED".to_string(),
+        message: "Database lock poisoned".to_string(),
+    })?;
+    db.upsert_suppression(&SuppressionRecord {
+        fingerprint,
+        status,
+        justification,
+        created_at: chrono::Utc::now().timestamp(),
+        expires_at,
+    })?;
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_suppression(state: State<'_, AppState>, fingerprint: String) -> Result<(), IpcError> {
+    let db = state.db.lock().map_err(|_| IpcError {
+        code: "LOCK_POISONED".to_string(),
+        message: "Database lock poisoned".to_string(),
+    })?;
+    db.delete_suppression(&fingerprint)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn list_suppressions(state: State<'_, AppState>) -> Result<Vec<SuppressionRecord>, IpcError> {
+    let db = state.db.lock().map_err(|_| IpcError {
+        code: "LOCK_POISONED".to_string(),
+        message: "Database lock poisoned".to_string(),
+    })?;
+    Ok(db.list_suppressions()?)
 }
 
 #[tauri::command]
@@ -191,7 +306,14 @@ pub fn run() {
             get_db_status,
             get_vault_salt_info,
             collect_core_telemetry,
-            collect_full_telemetry,
+            start_full_audit,
+            get_scan_history,
+            get_scan_details,
+            get_scan_diff,
+            check_preflight_mcp,
+            upsert_suppression,
+            delete_suppression,
+            list_suppressions,
             list_scan_assets,
         ])
         .run(tauri::generate_context!())

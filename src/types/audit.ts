@@ -151,4 +151,96 @@ export interface FullTelemetry extends Phase1Telemetry {
   secrets: SecretFinding[];
 }
 
+export interface ScanRecord {
+  scan_id: string;
+  started_at: number;
+  completed_at: number | null;
+  status: string;
+  host_os: string;
+  os_version: string;
+  kernel_version: string;
+  overall_score: number | null;
+  critical_count: number;
+  high_count: number;
+  medium_count: number;
+  low_count: number;
+  report_sha256: string | null;
+}
+
+export interface FindingRecord {
+  finding_id: string;
+  scan_id: string;
+  asset_id: string | null;
+  fingerprint: string;
+  rule_id: string;
+  category: string;
+  title: string;
+  severity: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFO" | string;
+  cvss_score: number | null;
+  epss_score: number | null;
+  is_kev: boolean;
+  evidence_json: string;
+  compliance_tags: string[];
+  remediation_cmd: string | null;
+  ai_explanation: string | null;
+}
+
+export interface AttackPathRecord {
+  path_id: string;
+  scan_id: string;
+  title: string;
+  combined_severity: string;
+  linked_finding_ids: string[];
+  narrative: string;
+}
+
+export interface SuppressionRecord {
+  fingerprint: string;
+  status: "FALSE_POSITIVE" | "ACCEPTED_RISK" | string;
+  justification: string;
+  created_at: number;
+  expires_at: number | null;
+}
+
+export interface RiskSummary {
+  overall_score: number;
+  critical_count: number;
+  high_count: number;
+  medium_count: number;
+  low_count: number;
+  kev_count: number;
+  suppressed_count: number;
+}
+
+export interface FullAuditResult {
+  scan: ScanRecord;
+  risk_summary: RiskSummary;
+  findings: FindingRecord[];
+  attack_paths: AttackPathRecord[];
+  asset_count: number;
+}
+
+export interface ScanDetailsResponse {
+  scan: ScanRecord;
+  assets: AssetRecord[];
+  findings: FindingRecord[];
+  attack_paths: AttackPathRecord[];
+}
+
+export interface DriftDiff {
+  baseline_scan_id: string;
+  current_scan_id: string;
+  new_findings: FindingRecord[];
+  resolved_findings: FindingRecord[];
+  persisting_findings: FindingRecord[];
+}
+
+export interface PreflightCheckResult {
+  file_name: string;
+  passed: boolean;
+  risk_level: string;
+  findings: FindingRecord[];
+  mcp_servers: McpServerConfig[];
+}
+
 export type ByokProvider = "gemini" | "openai" | "anthropic";

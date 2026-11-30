@@ -5,10 +5,15 @@ import type {
   AssetRecord,
   ByokProvider,
   DbStatus,
-  FullTelemetry,
+  DriftDiff,
+  FullAuditResult,
   HealthCheckResponse,
   Phase1Telemetry,
+  PreflightCheckResult,
+  ScanDetailsResponse,
   ScanProgressEvent,
+  ScanRecord,
+  SuppressionRecord,
 } from "../types/audit";
 
 export async function invokeHealthCheck(): Promise<HealthCheckResponse> {
@@ -27,8 +32,52 @@ export async function invokeCollectCoreTelemetry(): Promise<Phase1Telemetry> {
   return invoke<Phase1Telemetry>("collect_core_telemetry");
 }
 
-export async function invokeCollectFullTelemetry(): Promise<FullTelemetry> {
-  return invoke<FullTelemetry>("collect_full_telemetry");
+export async function invokeStartFullAudit(): Promise<FullAuditResult> {
+  return invoke<FullAuditResult>("start_full_audit");
+}
+
+export async function invokeGetScanHistory(): Promise<ScanRecord[]> {
+  return invoke<ScanRecord[]>("get_scan_history");
+}
+
+export async function invokeGetScanDetails(scanId: string): Promise<ScanDetailsResponse> {
+  return invoke<ScanDetailsResponse>("get_scan_details", { scanId });
+}
+
+export async function invokeGetScanDiff(
+  baselineScanId: string,
+  currentScanId: string
+): Promise<DriftDiff> {
+  return invoke<DriftDiff>("get_scan_diff", { baselineScanId, currentScanId });
+}
+
+export async function invokeCheckPreflightMcp(
+  fileName: string,
+  content: string
+): Promise<PreflightCheckResult> {
+  return invoke<PreflightCheckResult>("check_preflight_mcp", { fileName, content });
+}
+
+export async function invokeUpsertSuppression(
+  fingerprint: string,
+  status: string,
+  justification: string,
+  expiresAt: number | null
+): Promise<void> {
+  return invoke<void>("upsert_suppression", {
+    fingerprint,
+    status,
+    justification,
+    expiresAt,
+  });
+}
+
+export async function invokeDeleteSuppression(fingerprint: string): Promise<void> {
+  return invoke<void>("delete_suppression", { fingerprint });
+}
+
+export async function invokeListSuppressions(): Promise<SuppressionRecord[]> {
+  return invoke<SuppressionRecord[]>("list_suppressions");
 }
 
 export async function invokeListScanAssets(scanId: string): Promise<AssetRecord[]> {

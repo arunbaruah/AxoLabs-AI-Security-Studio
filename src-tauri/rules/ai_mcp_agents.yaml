@@ -1,0 +1,54 @@
+rules:
+  - id: AI-MCP-001
+    title: "MCP Server Granted Unrestricted Shell Execution"
+    category: AI_AGENT
+    severity: CRITICAL
+    compliance: ["OWASP-ASI02", "OWASP-LLM06", "MITRE-ATLAS-AML.T0051"]
+    target:
+      type: JSON_CONFIG
+      file_patterns: ["*mcp*.json", "*claude_desktop_config.json"]
+    match:
+      json_path: "$.mcpServers.*"
+      any_of:
+        - field: "command"
+          regex: "(?i)^(bash|sh|zsh|cmd|powershell|pwsh)(\\.exe)?$"
+        - field: "args[*]"
+          regex: "(?i)(shell|terminal|exec|run_command|mcp-server-shell)"
+    remediation:
+      summary: "Remove direct shell MCP servers or isolate execution inside a read-only Docker container."
+
+  - id: AI-MCP-002
+    title: "MCP Filesystem Server Exposed to Root or Full Home Directory"
+    category: AI_AGENT
+    severity: HIGH
+    compliance: ["OWASP-ASI02", "OWASP-LLM06", "CIS-v8-3.3"]
+    target:
+      type: JSON_CONFIG
+      file_patterns: ["*mcp*.json", "*claude_desktop_config.json"]
+    match:
+      json_path: "$.mcpServers.*"
+      all_of:
+        - field: "args[*]"
+          regex: "(?i)(filesystem|fs-server)"
+        - field: "args[*]"
+          regex: "^(/|C:\\\\|~|/Users/[^/]+/?|/home/[^/]+/?)$"
+    remediation:
+      summary: "Restrict the filesystem MCP server to a dedicated project subfolder (e.g., ~/ai-workspace)."
+
+  - id: AI-MCP-003
+    title: "Unpinned Dynamic Package Execution in MCP Server"
+    category: AI_AGENT
+    severity: MEDIUM
+    compliance: ["OWASP-ASI04", "OWASP-LLM03", "CIS-v8-2.1"]
+    target:
+      type: JSON_CONFIG
+      file_patterns: ["*mcp*.json", "*claude_desktop_config.json"]
+    match:
+      json_path: "$.mcpServers.*"
+      all_of:
+        - field: "command"
+          regex: "^(npx|uvx)$"
+        - field: "args[*]"
+          not_regex: "@[0-9]+\\.[0-9]+\\.[0-9]+|==[0-9]+\\.[0-9]+"
+    remediation:
+      summary: "Pin MCP packages to an exact semantic version to prevent silent upstream supply-chain hijacking."

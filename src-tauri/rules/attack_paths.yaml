@@ -1,0 +1,18 @@
+attack_paths:
+  - id: AP-001
+    title: "Unauthenticated Remote Code Execution (RCE) via Exposed Local LLM + MCP Shell"
+    combined_severity: CRITICAL
+    requires_all:
+      - rule_id: "AI-LLM-001"
+      - rule_id: "AI-MCP-001"
+    narrative: "An attacker on the local network can send crafted prompt-injection payloads to the unauthenticated local LLM endpoint. Because the connected agent has unrestricted shell tool access, this escalates directly to arbitrary Remote Code Execution."
+
+  - id: AP-002
+    title: "Silent Data Exfiltration Path (Lethal Trifecta)"
+    combined_severity: CRITICAL
+    requires_all:
+      - asset_capability: "READ_PRIVATE_DATA"
+      - asset_capability: "UNTRUSTED_INPUT"
+      - asset_capability: "OUTBOUND_NETWORK_WRITE"
+      - missing_control: "HITL_APPROVAL_GATE"
+    narrative: "The agent processes untrusted external content, reads private local data, and can transmit data externally without human-in-the-loop approval. A single indirect prompt injection can silently exfiltrate sensitive files."

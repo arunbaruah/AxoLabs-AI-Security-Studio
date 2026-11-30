@@ -1,0 +1,32 @@
+rules:
+  - id: OS-CIS-001
+    title: "Full-Disk Encryption Disabled on System Volume"
+    category: OS
+    severity: HIGH
+    compliance: ["CIS-v8-3.6", "OWASP-ASI09"]
+    remediation:
+      summary: "Enable BitLocker (Windows), FileVault (macOS), or LUKS (Linux) on the system boot volume."
+
+  - id: OS-CIS-002
+    title: "Host Firewall Disabled or Partially Disabled"
+    category: OS
+    severity: HIGH
+    compliance: ["CIS-v8-4.5", "OWASP-ASI05"]
+    remediation:
+      summary: "Enable the OS host-based firewall across all active network profiles."
+
+  - id: OS-CIS-003
+    title: "Passwordless Sudo Privilege (NOPASSWD) Configured"
+    category: OS
+    severity: MEDIUM
+    compliance: ["CIS-v8-5.4", "OWASP-ASI03"]
+    remediation:
+      summary: "Remove NOPASSWD directives from /etc/sudoers and require explicit authentication for privilege escalation."
+
+  - id: OS-EXT-001
+    title: "Browser Extension Granted Broad <all_urls> Host Permissions"
+    category: SOFTWARE
+    severity: MEDIUM
+    compliance: ["CIS-v8-9.2", "OWASP-ASI01", "OWASP-LLM01"]
+    remediation:
+      summary: "Restrict extension site access to specific trusted domains or remove unused browser extensions."

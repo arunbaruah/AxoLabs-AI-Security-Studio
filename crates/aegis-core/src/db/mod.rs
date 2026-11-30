@@ -148,6 +148,44 @@ pub struct AssetRecord {
     pub metadata_json: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FindingRecord {
+    pub finding_id: String,
+    pub scan_id: String,
+    pub asset_id: Option<String>,
+    pub fingerprint: String,
+    pub rule_id: String,
+    pub category: String,
+    pub title: String,
+    pub severity: String,
+    pub cvss_score: Option<f64>,
+    pub epss_score: Option<f64>,
+    pub is_kev: bool,
+    pub evidence_json: String,
+    pub compliance_tags: Vec<String>,
+    pub remediation_cmd: Option<String>,
+    pub ai_explanation: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttackPathRecord {
+    pub path_id: String,
+    pub scan_id: String,
+    pub title: String,
+    pub combined_severity: String,
+    pub linked_finding_ids: Vec<String>,
+    pub narrative: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SuppressionRecord {
+    pub fingerprint: String,
+    pub status: String, // FALSE_POSITIVE | ACCEPTED_RISK
+    pub justification: String,
+    pub created_at: i64,
+    pub expires_at: Option<i64>,
+}
+
 /// Manages both `audit_state.db` and `threat_intel.db` with WAL mode and strict foreign keys.
 pub struct DatabaseManager {
     pub audit_conn: Connection,
@@ -328,6 +366,188 @@ impl DatabaseManager {
                 purl: row.get(5)?,
                 location: row.get(6)?,
                 metadata_json: row.get(7)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn insert_findings(&mut self, findings: &[FindingRecord]) -> AppResult<()> {
+        let tx = self.audit_conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO findings (
+                    finding_id, scan_id, asset_id, fingerprint, rule_id, category,
+                    title, severity, cvss_score, epss_score, is_kev, evidence_json,
+                    compliance_tags, remediation_cmd, ai_explanation
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            )?;
+            for f in findings {
+                let tags_json = serde_json::to_string(&f.compliance_tags)?;
+                stmt.execute(params![
+                    f.finding_id,
+                    f.scan_id,
+                    f.asset_id,
+                    f.fingerprint,
+                    f.rule_id,
+                    f.category,
+                    f.title,
+                    f.severity,
+                    f.cvss_score,
+                    f.epss_score,
+                    if f.is_kev { 1_i64 } else { 0_i64 },
+                    f.evidence_json,
+                    tags_json,
+                    f.remediation_cmd,
+                    f.ai_explanation,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn list_findings_for_scan(&self, scan_id: &str) -> AppResult<Vec<FindingRecord>> {
+        let mut stmt = self.audit_conn.prepare(
+            "SELECT finding_id, scan_id, asset_id, fingerprint, rule_id, category,
+                    title, severity, cvss_score, epss_score, is_kev, evidence_json,
+                    compliance_tags, remediation_cmd, ai_explanation
+             FROM findings WHERE scan_id = ?1",
+        )?;
+        let rows = stmt.query_map(params![scan_id], |row| {
+            let is_kev_int: i64 = row.get(10)?;
+            let tags_raw: Option<String> = row.get(12)?;
+            let compliance_tags: Vec<String> = tags_raw
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            Ok(FindingRecord {
+                finding_id: row.get(0)?,
+                scan_id: row.get(1)?,
+                asset_id: row.get(2)?,
+                fingerprint: row.get(3)?,
+                rule_id: row.get(4)?,
+                category: row.get(5)?,
+                title: row.get(6)?,
+                severity: row.get(7)?,
+                cvss_score: row.get(8)?,
+                epss_score: row.get(9)?,
+                is_kev: is_kev_int != 0,
+                evidence_json: row.get(11)?,
+                compliance_tags,
+                remediation_cmd: row.get(13)?,
+                ai_explanation: row.get(14)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn update_finding_ai_enrichment(
+        &self,
+        finding_id: &str,
+        ai_explanation: &str,
+        remediation_cmd: Option<&str>,
+    ) -> AppResult<()> {
+        self.audit_conn.execute(
+            "UPDATE findings
+             SET ai_explanation = ?2,
+                 remediation_cmd = COALESCE(?3, remediation_cmd)
+             WHERE finding_id = ?1",
+            params![finding_id, ai_explanation, remediation_cmd],
+        )?;
+        Ok(())
+    }
+
+    pub fn insert_attack_paths(&mut self, paths: &[AttackPathRecord]) -> AppResult<()> {
+        let tx = self.audit_conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO attack_paths (
+                    path_id, scan_id, title, combined_severity, linked_finding_ids, narrative
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for p in paths {
+                let ids_json = serde_json::to_string(&p.linked_finding_ids)?;
+                stmt.execute(params![
+                    p.path_id,
+                    p.scan_id,
+                    p.title,
+                    p.combined_severity,
+                    ids_json,
+                    p.narrative,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn list_attack_paths_for_scan(&self, scan_id: &str) -> AppResult<Vec<AttackPathRecord>> {
+        let mut stmt = self.audit_conn.prepare(
+            "SELECT path_id, scan_id, title, combined_severity, linked_finding_ids, narrative
+             FROM attack_paths WHERE scan_id = ?1",
+        )?;
+        let rows = stmt.query_map(params![scan_id], |row| {
+            let ids_raw: String = row.get(4)?;
+            let linked_finding_ids: Vec<String> =
+                serde_json::from_str(&ids_raw).unwrap_or_default();
+            Ok(AttackPathRecord {
+                path_id: row.get(0)?,
+                scan_id: row.get(1)?,
+                title: row.get(2)?,
+                combined_severity: row.get(3)?,
+                linked_finding_ids,
+                narrative: row.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_suppression(&self, sup: &SuppressionRecord) -> AppResult<()> {
+        self.audit_conn.execute(
+            "INSERT OR REPLACE INTO suppressions (
+                fingerprint, status, justification, created_at, expires_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                sup.fingerprint,
+                sup.status,
+                sup.justification,
+                sup.created_at,
+                sup.expires_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_suppression(&self, fingerprint: &str) -> AppResult<()> {
+        self.audit_conn.execute(
+            "DELETE FROM suppressions WHERE fingerprint = ?1",
+            params![fingerprint],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_suppressions(&self) -> AppResult<Vec<SuppressionRecord>> {
+        let mut stmt = self.audit_conn.prepare(
+            "SELECT fingerprint, status, justification, created_at, expires_at FROM suppressions",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(SuppressionRecord {
+                fingerprint: row.get(0)?,
+                status: row.get(1)?,
+                justification: row.get(2)?,
+                created_at: row.get(3)?,
+                expires_at: row.get(4)?,
             })
         })?;
         let mut out = Vec::new();

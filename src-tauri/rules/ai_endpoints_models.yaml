@@ -1,0 +1,74 @@
+rules:
+  - id: AI-LLM-001
+    title: "Local LLM Inference Server Exposed on All Network Interfaces (0.0.0.0)"
+    category: NETWORK
+    severity: CRITICAL
+    compliance: ["OWASP-ASI05", "OWASP-LLM10", "MITRE-ATLAS-AML.T0040"]
+    target:
+      type: NETWORK_SOCKET
+      known_processes: ["ollama", "llama-server", "vllm", "lm-studio", "text-generation-launcher"]
+      known_ports: [11434, 8080, 8000, 1234, 5000]
+    match:
+      all_of:
+        - field: "bind_address"
+          in: ["0.0.0.0", "::", "*"]
+        - http_probe:
+            paths: ["/api/tags", "/v1/models", "/health"]
+            expect_status: 200
+    remediation:
+      summary: "Bind inference servers strictly to 127.0.0.1 or place behind a TLS reverse proxy with Bearer auth."
+
+  - id: AI-LLM-002
+    title: "Unauthenticated Local Vector Database Exposed on Network"
+    category: AI_AGENT
+    severity: HIGH
+    compliance: ["OWASP-ASI06", "OWASP-LLM02", "CIS-v8-3.3"]
+    target:
+      type: NETWORK_SOCKET
+      known_processes: ["qdrant", "chroma", "milvus", "weaviate"]
+      known_ports: [6333, 6334, 8000, 19530]
+    match:
+      all_of:
+        - field: "bind_address"
+          in: ["0.0.0.0", "::", "*"]
+        - http_probe:
+            paths: ["/collections", "/api/v1/collections"]
+            expect_status: 200
+    remediation:
+      summary: "Enable API key authentication and bind the vector DB to loopback (127.0.0.1)."
+
+  - id: AI-MOD-001
+    title: "Unsafe Pickle-Serialized Model File with Executable Opcodes"
+    category: AI_AGENT
+    severity: CRITICAL
+    compliance: ["OWASP-ASI04", "OWASP-LLM03", "MITRE-ATLAS-AML.T0010"]
+    target:
+      type: BINARY_FILE
+      extensions: [".pt", ".pth", ".bin", ".pkl", ".ckpt"]
+      scan_paths: ["~/.cache/huggingface", "~/models", "~/Downloads", "./models"]
+    match:
+      binary_inspection:
+        magic_headers: ["504B0304", "8002", "8003", "8004", "8005"]
+        dangerous_opcode_strings:
+          - "posix\nsystem"
+          - "nt\nsystem"
+          - "subprocess\nPopen"
+          - "builtins\neval"
+          - "builtins\nexec"
+          - "os\nsystem"
+    remediation:
+      summary: "Quarantine this model immediately. Use only memory-safe formats (.safetensors or .gguf)."
+
+  - id: AI-MOD-002
+    title: "Suspicious Jinja Template Payload in GGUF Model Metadata"
+    category: AI_AGENT
+    severity: HIGH
+    compliance: ["OWASP-ASI01", "OWASP-LLM01", "OWASP-LLM03"]
+    target:
+      type: GGUF_HEADER
+      extensions: [".gguf"]
+    match:
+      metadata_key: "tokenizer.chat_template"
+      regex: "(?i)(__class__|__mro__|__subclasses__|__globals__|os\\.popen|cycler\\.__init__)"
+    remediation:
+      summary: "Do not load this GGUF file in Jinja-enabled inference servers; it contains SSTI payloads."
