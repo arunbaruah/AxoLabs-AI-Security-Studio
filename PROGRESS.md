@@ -149,3 +149,12 @@
   - `cargo test --workspace`: 64/64 Rust tests passed (`axolabs-core` 61 including Pre-Flight & Lazarus HTML/JSON redaction + SHA-256 tests, `license` 2, `axolabs-cli` 1)
   - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors)
   - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed
+
+### Light & Dark Mode Theme Support — `[x] COMPLETED`
+- **Timestamp:** 2026-11-30T16:23:30+05:30
+- **Files Created/Modified:**
+  - `src/index.css`, `index.html`, `src/context/ThemeContext.tsx`, `src/main.tsx` (Tailwind v4 `@custom-variant dark (&:where(.dark, .dark *));`, blocking `<head>` startup theme script preventing flash-of-wrong-theme, `ThemeProvider` & `useTheme()` persisting `axolabs_theme` with `"dark"` default)
+  - `src/App.tsx`, `src/utils/auditMetrics.ts`, `src/components/dashboard/ExecutiveDashboard.tsx`, `src/components/findings/FindingsExplorer.tsx`, `src/components/preflight/PreflightChecker.tsx`, `src/components/attack-paths/AttackPathGraph.tsx`, `src/components/drift/DriftView.tsx`, `src/components/settings/SettingsView.tsx` (header Sun/Moon toggle, dual-theme badges/cards/tables/modals/code-blocks, theme-aware `<ReactFlow colorMode={theme}>` & edge/node colors)
+- **Verification:**
+  - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors, 2.99s)
+  - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed

@@ -4,8 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AxoLabs AI Security Studio</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("axolabs_theme");
+          var isDark = saved !== "light";
+          var root = document.documentElement;
+          if (isDark) {
+            root.classList.add("dark");
+          } else {
+            root.classList.remove("dark");
+          }
+          root.style.backgroundColor = isDark ? "#020617" : "#f8fafc";
+          root.style.color = isDark ? "#f1f5f9" : "#0f172a";
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-slate-950 text-slate-100 antialiased" style="background-color:#020617;color:#f1f5f9;margin:0;">
+  <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased m-0 transition-colors duration-150">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

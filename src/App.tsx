@@ -7,7 +7,10 @@ import {
   GitCompare,
   UploadCloud,
   Settings,
+  Sun,
+  Moon,
 } from "lucide-react";
+import { useTheme } from "./context/ThemeContext";
 import {
   invokeGetLicenseStatus,
   invokeGetScanDetails,
@@ -66,6 +69,7 @@ type TabId =
   | "settings";
 
 export function App() {
+  const { theme, toggleTheme } = useTheme();
   const [tab, setTab] = useState<TabId>("dashboard");
   const [health, setHealth] = useState<HealthCheckResponse | null>(null);
   const [scans, setScans] = useState<ScanRecord[]>([]);
@@ -203,19 +207,19 @@ export function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex">
+    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 flex transition-colors duration-150">
       {/* Sidebar */}
-      <aside className="w-64 border-r border-slate-800 bg-slate-950/90 p-4 flex flex-col justify-between shrink-0">
+      <aside className="w-64 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/90 p-4 flex flex-col justify-between shrink-0">
         <div className="space-y-6">
           <div className="flex items-center gap-2.5 px-1">
-            <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 shrink-0">
-              <Shield className="w-5 h-5 text-emerald-400" />
+            <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/10 dark:border-emerald-500/30 shrink-0">
+              <Shield className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-sm font-bold leading-tight tracking-tight text-slate-100">
+              <h1 className="text-sm font-bold leading-tight tracking-tight text-slate-900 dark:text-slate-100">
                 AxoLabs AI Security Studio
               </h1>
-              <p className="text-[11px] text-slate-400 mt-0.5">
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                 {licenseStatus?.is_enterprise && licenseStatus.valid
                   ? `Enterprise (${licenseStatus.org_name ?? "Licensed"})`
                   : "Community Edition (AGPLv3)"}
@@ -230,8 +234,8 @@ export function App() {
                 onClick={() => setTab(item.id)}
                 className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   tab === item.id
-                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
+                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-900"
                 }`}
               >
                 {item.icon}
@@ -241,8 +245,8 @@ export function App() {
           </nav>
         </div>
 
-        <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 space-y-1 text-[11px] text-slate-400">
-          <div className="font-medium text-slate-300">
+        <div className="rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900/60 p-3 space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
+          <div className="font-medium text-slate-800 dark:text-slate-300">
             {health ? `v${health.app_version} • ${health.host_os}` : "Desktop IPC Ready"}
           </div>
           <div>
@@ -255,52 +259,76 @@ export function App() {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="border-b border-slate-800 px-6 py-3 flex items-center justify-between gap-4 bg-slate-950/80">
-          <div className="text-sm font-semibold text-slate-200">
+        <header className="border-b border-slate-200 dark:border-slate-800 px-6 py-3 flex items-center justify-between gap-4 bg-white/90 dark:bg-slate-950/80">
+          <div className="text-sm font-semibold text-slate-800 dark:text-slate-200">
             {navItems.find((n) => n.id === tab)?.label}
           </div>
-          {scans.length > 0 && (
-            <div className="flex items-center gap-2">
-              {loadingScan && (
-                <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
-                  <Spinner className="w-3.5 h-3.5 text-emerald-400" label="Loading scan" />
-                  Loading scan...
-                </span>
-              )}
-              <select
-                value={activeScan?.scan_id ?? ""}
-                disabled={loadingScan}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    void loadScanDetails(e.target.value);
-                  }
-                }}
-                className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 disabled:opacity-60"
-              >
-                <option value="" disabled>
-                  Load saved scan ({scans.length} available)...
-                </option>
-                {scans.map((s) => (
-                  <option key={s.scan_id} value={s.scan_id}>
-                    Scan {new Date(s.started_at * 1000).toLocaleString()} (Score:{" "}
-                    {s.overall_score ?? "—"})
+          <div className="flex items-center gap-2.5">
+            {scans.length > 0 && (
+              <div className="flex items-center gap-2">
+                {loadingScan && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
+                    <Spinner
+                      className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400"
+                      label="Loading scan"
+                    />
+                    Loading scan...
+                  </span>
+                )}
+                <select
+                  value={activeScan?.scan_id ?? ""}
+                  disabled={loadingScan}
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      void loadScanDetails(e.target.value);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs text-slate-800 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200 disabled:opacity-60"
+                >
+                  <option value="" disabled>
+                    Load saved scan ({scans.length} available)...
                   </option>
-                ))}
-              </select>
-            </div>
-          )}
+                  {scans.map((s) => (
+                    <option key={s.scan_id} value={s.scan_id}>
+                      Scan {new Date(s.started_at * 1000).toLocaleString()} (Score:{" "}
+                      {s.overall_score ?? "—"})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              aria-label={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-200 text-xs font-medium cursor-pointer transition-colors"
+            >
+              {theme === "dark" ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Light</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>Dark</span>
+                </>
+              )}
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 p-6 overflow-y-auto">
           {bannerError && (
-            <div className="mb-4 rounded-lg border border-rose-500/40 bg-rose-950/30 px-4 py-2 text-xs text-rose-200">
+            <div className="mb-4 rounded-lg border border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/30 px-4 py-2 text-xs dark:text-rose-200">
               {bannerError}
             </div>
           )}
 
           <Suspense
             fallback={
-              <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-xs text-slate-400">
+              <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60 p-8 text-xs text-slate-600 dark:text-slate-400">
                 Loading view...
               </div>
             }

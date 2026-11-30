@@ -360,7 +360,7 @@ export function FindingsExplorer({
   return (
     <div className="space-y-4">
       {/* Severity Filter Chips + Search Bar */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+      <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60 p-4 space-y-3 shadow-xs dark:shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             {["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW"].map((sev) => {
@@ -371,8 +371,8 @@ export function FindingsExplorer({
                   onClick={() => setSevFilter(sev)}
                   className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
                     active
-                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
-                      : "bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/50"
+                      : "bg-slate-50 text-slate-600 border-slate-300 hover:text-slate-900 dark:bg-slate-950 dark:text-slate-400 dark:border-slate-800 dark:hover:text-slate-200"
                   }`}
                 >
                   {sev} ({sevCounts[sev] ?? 0})
@@ -399,7 +399,7 @@ export function FindingsExplorer({
               <ShieldOff className="w-3.5 h-3.5" />
               Bulk Suppress Selected ({checkedFingerprints.size})
               {!canAutoPatch && (
-                <span className="px-1.5 py-0.5 rounded bg-black/30 text-amber-200 text-[10px]">
+                <span className="px-1.5 py-0.5 rounded bg-black/30 text-amber-100 text-[10px]">
                   Enterprise Feature
                 </span>
               )}
@@ -414,13 +414,13 @@ export function FindingsExplorer({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Filter by rule ID, title, or evidence..."
-              className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+              className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-50 border border-slate-300 text-xs text-slate-900 dark:bg-slate-950 dark:border-slate-700 dark:text-slate-100"
             />
           </div>
           <select
             value={catFilter}
             onChange={(e) => setCatFilter(e.target.value)}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200"
+            className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-300 text-xs text-slate-800 dark:bg-slate-950 dark:border-slate-700 dark:text-slate-200"
           >
             {categories.map((c) => (
               <option key={c} value={c}>
@@ -428,7 +428,7 @@ export function FindingsExplorer({
               </option>
             ))}
           </select>
-          <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={kevOnly}
@@ -437,7 +437,7 @@ export function FindingsExplorer({
             />
             CISA KEV only
           </label>
-          <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={hideSuppressed}
@@ -449,7 +449,7 @@ export function FindingsExplorer({
         </div>
 
         {actionMsg && (
-          <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-3 py-1.5 text-xs text-emerald-200">
+          <div className="rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/30 px-3 py-1.5 text-xs dark:text-emerald-200">
             {actionMsg}
           </div>
         )}
@@ -457,10 +457,10 @@ export function FindingsExplorer({
 
       {/* Table + Drawer Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 overflow-hidden">
+        <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60 overflow-hidden shadow-xs dark:shadow-none">
           <div className="overflow-x-auto max-h-[560px]">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-950/90 text-slate-400 border-b border-slate-800 sticky top-0 z-10">
+              <thead className="bg-slate-100 text-slate-600 border-b border-slate-200 dark:bg-slate-950/90 dark:text-slate-400 dark:border-slate-800 sticky top-0 z-10">
                 <tr>
                   <th className="p-3 w-8">
                     <input
@@ -477,10 +477,10 @@ export function FindingsExplorer({
                   <th className="p-3">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/70">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="p-8 text-center text-slate-400">
+                    <td colSpan={5} className="p-8 text-center text-slate-500 dark:text-slate-400">
                       No findings match current filters.
                     </td>
                   </tr>
@@ -509,8 +509,8 @@ export function FindingsExplorer({
                       <tr
                         key={f.finding_id}
                         onClick={() => handleSelectFinding(f)}
-                        className={`cursor-pointer hover:bg-slate-800/50 ${
-                          isActive ? "bg-slate-800/80" : ""
+                        className={`cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
+                          isActive ? "bg-slate-100 dark:bg-slate-800/80" : ""
                         }`}
                       >
                         <td className="p-3" onClick={(e) => e.stopPropagation()}>
@@ -535,10 +535,10 @@ export function FindingsExplorer({
                             </span>
                           )}
                         </td>
-                        <td className="p-3 font-mono text-slate-300 whitespace-nowrap">
+                        <td className="p-3 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           {f.rule_id}
                         </td>
-                        <td className="p-3 text-slate-200 space-y-1.5">
+                        <td className="p-3 text-slate-900 dark:text-slate-200 space-y-1.5">
                           <div>{f.title}</div>
                           <div
                             className="flex flex-wrap gap-1.5"
@@ -555,7 +555,7 @@ export function FindingsExplorer({
                                     )
                                   }
                                   disabled={openingExtId === f.finding_id}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-600/20 hover:bg-sky-600/35 disabled:opacity-50 border border-sky-500/40 text-[10px] text-sky-300 cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-700 dark:bg-sky-600/20 dark:hover:bg-sky-600/35 disabled:opacity-50 dark:border-sky-500/40 text-[10px] dark:text-sky-300 cursor-pointer"
                                 >
                                   {openingExtId === f.finding_id ? (
                                     <Spinner className="w-3 h-3" />
@@ -573,10 +573,10 @@ export function FindingsExplorer({
                                       getExtensionUrl(String(ev.browser), String(ev.extension_id))
                                     )
                                   }
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-slate-300 cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-700 text-[10px] dark:text-slate-300 cursor-pointer"
                                 >
                                   {copiedKey === `ext-${f.finding_id}` ? (
-                                    <Check className="w-3 h-3 text-emerald-400" />
+                                    <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                                   ) : (
                                     <Copy className="w-3 h-3" />
                                   )}
@@ -592,7 +592,7 @@ export function FindingsExplorer({
                                     filePath: String(ev.path),
                                   })
                                 }
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-[10px] text-rose-300 cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-700 dark:bg-rose-600/20 dark:hover:bg-rose-600/35 dark:border-rose-500/40 text-[10px] dark:text-rose-300 cursor-pointer"
                               >
                                 <Archive className="w-3 h-3" />
                                 Quarantine File
@@ -602,7 +602,7 @@ export function FindingsExplorer({
                               <button
                                 onClick={() => void handleOpenDiffPreview(f)}
                                 disabled={previewBusyId === f.finding_id}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-600/20 hover:bg-amber-600/35 disabled:opacity-50 border border-amber-500/40 text-[10px] text-amber-300 cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 dark:bg-amber-600/20 dark:hover:bg-amber-600/35 disabled:opacity-50 dark:border-amber-500/40 text-[10px] dark:text-amber-300 cursor-pointer"
                               >
                                 {previewBusyId === f.finding_id ? (
                                   <Spinner className="w-3 h-3" />
@@ -618,7 +618,7 @@ export function FindingsExplorer({
                               <button
                                 onClick={() => void handleVerifyFix(f)}
                                 disabled={verifyingId === f.finding_id}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/35 disabled:opacity-50 border border-emerald-500/40 text-[10px] text-emerald-300 cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-700 dark:bg-emerald-600/20 dark:hover:bg-emerald-600/35 disabled:opacity-50 dark:border-emerald-500/40 text-[10px] dark:text-emerald-300 cursor-pointer"
                               >
                                 {verifyingId === f.finding_id ? (
                                   <Spinner className="w-3 h-3" />
@@ -638,11 +638,13 @@ export function FindingsExplorer({
                         </td>
                         <td className="p-3 whitespace-nowrap">
                           {sup ? (
-                            <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
                               {sup.status}
                             </span>
                           ) : (
-                            <span className="text-[10px] text-slate-400">OPEN</span>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                              OPEN
+                            </span>
                           )}
                         </td>
                       </tr>
@@ -655,17 +657,17 @@ export function FindingsExplorer({
         </div>
 
         {/* Evidence & Remediation Drawer */}
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
+        <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/70 p-4 space-y-4 shadow-xs dark:shadow-none">
           {!selected ? (
-            <div className="text-center py-16 text-xs text-slate-400 space-y-2">
-              <Eye className="w-8 h-8 mx-auto text-slate-600" />
+            <div className="text-center py-16 text-xs text-slate-500 dark:text-slate-400 space-y-2">
+              <Eye className="w-8 h-8 mx-auto text-slate-400 dark:text-slate-600" />
               <p>Select a finding to inspect redacted evidence and guided remediation.</p>
             </div>
           ) : (
             <>
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs text-emerald-400">
+                  <span className="font-mono text-xs text-emerald-700 dark:text-emerald-400">
                     {selected.rule_id}
                   </span>
                   <span
@@ -676,12 +678,14 @@ export function FindingsExplorer({
                     {selected.severity}
                   </span>
                 </div>
-                <h3 className="text-sm font-semibold text-slate-100">{selected.title}</h3>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {selected.title}
+                </h3>
                 <div className="flex flex-wrap gap-1 pt-1">
                   {selected.compliance_tags.map((t) => (
                     <span
                       key={t}
-                      className="text-[10px] px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300"
+                      className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-950 dark:border-slate-800 dark:text-slate-300"
                     >
                       {t}
                     </span>
@@ -690,10 +694,10 @@ export function FindingsExplorer({
               </div>
 
               <div>
-                <div className="text-[11px] font-medium text-slate-400 mb-1">
+                <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
                   Redacted Evidence (Safe Preview)
                 </div>
-                <pre className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-300 overflow-x-auto max-h-40 whitespace-pre-wrap">
+                <pre className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-800 dark:bg-slate-950 dark:border-slate-800 dark:text-slate-300 overflow-x-auto max-h-40 whitespace-pre-wrap">
                   {redactedEvidence ?? selected.evidence_json}
                 </pre>
               </div>
@@ -725,7 +729,7 @@ export function FindingsExplorer({
                         setReopeningId(null);
                       }
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-slate-200 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-50 text-xs dark:text-slate-200 cursor-pointer"
                   >
                     {reopeningId === selected.finding_id && <Spinner className="w-3.5 h-3.5" />}
                     {reopeningId === selected.finding_id ? "Reopening..." : "Reopen Finding"}
@@ -738,9 +742,9 @@ export function FindingsExplorer({
                         fingerprints: [selected.fingerprint],
                       })
                     }
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs dark:text-slate-200 cursor-pointer"
                   >
-                    <ShieldOff className="w-3.5 h-3.5 text-amber-400" />
+                    <ShieldOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                     Suppress / Accept Risk
                   </button>
                 )}
@@ -749,10 +753,10 @@ export function FindingsExplorer({
               {(selected.rule_id === "AI-LLM-001" ||
                 selected.rule_id === "AI-LLM-002" ||
                 typeof selectedEv.port === "number") && (
-                <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3 space-y-2 text-xs">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950/80 p-3 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1 text-slate-300 font-medium">
-                      <Terminal className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="inline-flex items-center gap-1 text-slate-800 dark:text-slate-300 font-medium">
+                      <Terminal className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                       OS Fix Command &amp; Live Port Check
                     </span>
                     <div className="flex items-center gap-2">
@@ -763,7 +767,7 @@ export function FindingsExplorer({
                             getOsSpecificNetworkFixCommand(selected.rule_id, selectedEv)
                           )
                         }
-                        className="inline-flex items-center gap-1 text-emerald-400 cursor-pointer"
+                        className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 cursor-pointer"
                       >
                         {copiedKey === "os-fix" ? (
                           <Check className="w-3 h-3" />
@@ -775,22 +779,22 @@ export function FindingsExplorer({
                       <button
                         onClick={() => void handleVerifyFix(selected)}
                         disabled={verifyingId === selected.finding_id}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/35 disabled:opacity-50 border border-emerald-500/40 text-emerald-300 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-700 dark:bg-emerald-600/20 dark:hover:bg-emerald-600/35 disabled:opacity-50 dark:border-emerald-500/40 dark:text-emerald-300 cursor-pointer"
                       >
                         {verifyingId === selected.finding_id && <Spinner className="w-3 h-3" />}
                         {verifyingId === selected.finding_id ? "Verifying..." : "Verify Fix"}
                       </button>
                     </div>
                   </div>
-                  <pre className="p-2 rounded bg-slate-900 text-emerald-300 text-[11px] whitespace-pre-wrap">
+                  <pre className="p-2 rounded bg-white border border-slate-200 text-emerald-800 dark:border-slate-800 dark:bg-slate-900 dark:text-emerald-300 text-[11px] whitespace-pre-wrap">
                     {getOsSpecificNetworkFixCommand(selected.rule_id, selectedEv)}
                   </pre>
                   {verifyResults[selected.finding_id] && (
                     <div
                       className={`text-[11px] font-medium ${
                         verifyResults[selected.finding_id].verified_closed
-                          ? "text-emerald-300"
-                          : "text-rose-300"
+                          ? "text-emerald-700 dark:text-emerald-300"
+                          : "text-rose-700 dark:text-rose-300"
                       }`}
                     >
                       {verifyResults[selected.finding_id].detail}
@@ -800,16 +804,20 @@ export function FindingsExplorer({
               )}
 
               {(remediation || selected.remediation_cmd) && (
-                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 space-y-2 text-xs">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950/70 p-3 space-y-2 text-xs">
                   {remediation && (
                     <>
-                      <p className="text-slate-200">{remediation.plain_english_risk}</p>
-                      <p className="text-slate-400">{remediation.impact_summary}</p>
+                      <p className="text-slate-800 dark:text-slate-200">
+                        {remediation.plain_english_risk}
+                      </p>
+                      <p className="text-slate-600 dark:text-slate-400">
+                        {remediation.impact_summary}
+                      </p>
                     </>
                   )}
                   {(remediation?.safe_command || selected.remediation_cmd) && (
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
                         <span>Copy-Only Remediation (No Auto-Exec)</span>
                         <button
                           onClick={() =>
@@ -818,7 +826,7 @@ export function FindingsExplorer({
                               remediation?.safe_command ?? selected.remediation_cmd ?? ""
                             )
                           }
-                          className="inline-flex items-center gap-1 text-emerald-400 cursor-pointer"
+                          className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 cursor-pointer"
                         >
                           {copiedKey === "rem" ? (
                             <Check className="w-3 h-3" />
@@ -828,7 +836,7 @@ export function FindingsExplorer({
                           Copy Command
                         </button>
                       </div>
-                      <code className="block p-2 rounded bg-slate-900 text-emerald-300 text-[11px] break-all">
+                      <code className="block p-2 rounded bg-white border border-slate-200 text-emerald-800 dark:border-slate-800 dark:bg-slate-900 dark:text-emerald-300 text-[11px] break-all">
                         {remediation?.safe_command ?? selected.remediation_cmd}
                       </code>
                     </div>
@@ -842,35 +850,37 @@ export function FindingsExplorer({
 
       {/* Single / Bulk Suppression Modal */}
       {suppressTargets && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-          <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 space-y-4">
+        <div className="fixed inset-0 bg-slate-950/60 dark:bg-black/70 flex items-center justify-center p-4 z-50">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 p-5 space-y-4 shadow-xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Suppress ({suppressTargets.label})
               </h3>
               <button
                 onClick={() => setSuppressTargets(null)}
-                className="text-slate-400 hover:text-slate-200 cursor-pointer"
+                className="text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-400 mb-1">Disposition</label>
+                <label className="block text-slate-600 dark:text-slate-400 mb-1">
+                  Disposition
+                </label>
                 <select
                   value={supStatus}
                   onChange={(e) =>
                     setSupStatus(e.target.value as "FALSE_POSITIVE" | "ACCEPTED_RISK")
                   }
-                  className="w-full p-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-100"
+                  className="w-full p-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 dark:bg-slate-950 dark:border-slate-700 dark:text-slate-100"
                 >
                   <option value="ACCEPTED_RISK">ACCEPTED_RISK</option>
                   <option value="FALSE_POSITIVE">FALSE_POSITIVE</option>
                 </select>
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">
+                <label className="block text-slate-600 dark:text-slate-400 mb-1">
                   Mandatory Justification
                 </label>
                 <textarea
@@ -878,30 +888,32 @@ export function FindingsExplorer({
                   value={supJustification}
                   onChange={(e) => setSupJustification(e.target.value)}
                   placeholder="Document compensating controls or false-positive reasoning..."
-                  className="w-full p-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-100"
+                  className="w-full p-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 dark:bg-slate-950 dark:border-slate-700 dark:text-slate-100"
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="block text-slate-400">Optional Expiry Date</label>
+                <label className="block text-slate-600 dark:text-slate-400">
+                  Optional Expiry Date
+                </label>
                 <div className="flex gap-1.5">
                   <button
                     type="button"
                     onClick={() => applyExpiryPresetDays(null)}
-                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 cursor-pointer"
+                    className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 text-[11px] dark:text-slate-200 cursor-pointer"
                   >
                     Never
                   </button>
                   <button
                     type="button"
                     onClick={() => applyExpiryPresetDays(30)}
-                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 cursor-pointer"
+                    className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 text-[11px] dark:text-slate-200 cursor-pointer"
                   >
                     +30 Days
                   </button>
                   <button
                     type="button"
                     onClick={() => applyExpiryPresetDays(90)}
-                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 cursor-pointer"
+                    className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 text-[11px] dark:text-slate-200 cursor-pointer"
                   >
                     +90 Days
                   </button>
@@ -910,15 +922,15 @@ export function FindingsExplorer({
                   type="date"
                   value={supExpiry}
                   onChange={(e) => setSupExpiry(e.target.value)}
-                  className="w-full p-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-100"
+                  className="w-full p-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 dark:bg-slate-950 dark:border-slate-700 dark:text-slate-100"
                 />
               </div>
-              {supError && <p className="text-rose-400">{supError}</p>}
+              {supError && <p className="text-rose-600 dark:text-rose-400">{supError}</p>}
             </div>
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setSuppressTargets(null)}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
               >
                 Cancel
               </button>
@@ -937,24 +949,24 @@ export function FindingsExplorer({
 
       {/* Quarantine Confirmation Modal */}
       {quarantineTarget && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-          <div className="w-full max-w-md rounded-xl border border-rose-500/40 bg-slate-900 p-5 space-y-4">
-            <h3 className="text-sm font-semibold text-slate-100">
+        <div className="fixed inset-0 bg-slate-950/60 dark:bg-black/70 flex items-center justify-center p-4 z-50">
+          <div className="w-full max-w-md rounded-xl border border-rose-300 bg-white dark:border-rose-500/40 dark:bg-slate-900 p-5 space-y-4 shadow-xl">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               Confirm Safe File Quarantine
             </h3>
-            <p className="text-xs text-slate-300 leading-relaxed">
+            <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
               This will move the suspicious artifact into <code>~/.axolabs/quarantine/</code>{" "}
               with non-executable read-only permissions and record its SHA-256 manifest. The file
               is <strong>never permanently deleted</strong> and can be restored anytime from the{" "}
               <strong>AI &amp; Vault</strong> tab.
             </p>
-            <div className="rounded bg-slate-950 border border-slate-800 p-2.5 text-[11px] font-mono text-rose-300 break-all">
+            <div className="rounded bg-slate-50 border border-slate-200 text-rose-700 dark:bg-slate-950 dark:border-slate-800 p-2.5 text-[11px] font-mono dark:text-rose-300 break-all">
               {quarantineTarget.filePath}
             </div>
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setQuarantineTarget(null)}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
               >
                 Cancel
               </button>
@@ -973,32 +985,32 @@ export function FindingsExplorer({
 
       {/* Guided Config Diff Preview Modal */}
       {diffPreview && (
-        <div className="fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-50">
-          <div className="w-full max-w-2xl rounded-xl border border-amber-500/40 bg-slate-900 p-5 space-y-4">
+        <div className="fixed inset-0 bg-slate-950/60 dark:bg-black/75 flex items-center justify-center p-4 z-50">
+          <div className="w-full max-w-2xl rounded-xl border border-amber-300 bg-white dark:border-amber-500/40 dark:bg-slate-900 p-5 space-y-4 shadow-xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Config Patch Diff ({diffPreview.rule_id})
               </h3>
               <button
                 onClick={() => setDiffPreview(null)}
-                className="text-slate-400 hover:text-slate-200 cursor-pointer"
+                className="text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="text-xs text-slate-300 space-y-1">
+            <div className="text-xs text-slate-700 dark:text-slate-300 space-y-1">
               <div>{diffPreview.summary}</div>
-              <div className="font-mono text-[11px] text-slate-400 break-all">
+              <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400 break-all">
                 Target: {diffPreview.file_path}
               </div>
             </div>
-            <pre className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-200 overflow-auto max-h-72 whitespace-pre">
+            <pre className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-slate-800 dark:bg-slate-950 dark:border-slate-800 text-[11px] font-mono dark:text-slate-200 overflow-auto max-h-72 whitespace-pre">
               {diffPreview.unified_diff}
             </pre>
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setDiffPreview(null)}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
               >
                 Cancel
               </button>
@@ -1015,7 +1027,7 @@ export function FindingsExplorer({
                 {diffBusy && <Spinner className="w-3.5 h-3.5" />}
                 {diffBusy ? "Applying..." : "Backup & Apply Fix"}
                 {!canAutoPatch && (
-                  <span className="px-1.5 py-0.5 rounded bg-black/30 text-amber-200 text-[10px]">
+                  <span className="px-1.5 py-0.5 rounded bg-black/30 text-amber-100 text-[10px]">
                     Enterprise Feature
                   </span>
                 )}

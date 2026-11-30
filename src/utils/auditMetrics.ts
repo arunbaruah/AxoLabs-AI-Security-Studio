@@ -78,10 +78,12 @@ export function buildOwaspMcpMatrix(findings: FindingRecord[]): OwaspAsiRow[] {
 
 export function buildAttackPathFlow(
   attackPaths: AttackPathRecord[],
-  findings: FindingRecord[]
+  findings: FindingRecord[],
+  theme: "dark" | "light" = "dark"
 ): { nodes: Node[]; edges: Edge[] } {
   const nodes: Node[] = [];
   const edges: Edge[] = [];
+  const isDark = theme === "dark";
 
   attackPaths.forEach((ap, idx) => {
     const yBase = idx * 170;
@@ -101,8 +103,8 @@ export function buildAttackPathFlow(
           : "Entry: Untrusted External Input",
       },
       style: {
-        background: "#1e293b",
-        color: "#f8fafc",
+        background: isDark ? "#1e293b" : "#ffffff",
+        color: isDark ? "#f8fafc" : "#0f172a",
         border: "1px solid #f59e0b",
         borderRadius: 10,
         padding: 10,
@@ -120,8 +122,8 @@ export function buildAttackPathFlow(
           : "Pivot: Private Data Read + No HITL",
       },
       style: {
-        background: "#1e293b",
-        color: "#f8fafc",
+        background: isDark ? "#1e293b" : "#ffffff",
+        color: isDark ? "#f8fafc" : "#0f172a",
         border: "1px solid #fb923c",
         borderRadius: 10,
         padding: 10,
@@ -137,8 +139,8 @@ export function buildAttackPathFlow(
         label: `${ap.combined_severity}: ${ap.title} (${linked.length} signals)`,
       },
       style: {
-        background: "#450a0a",
-        color: "#fecaca",
+        background: isDark ? "#450a0a" : "#fef2f2",
+        color: isDark ? "#fecaca" : "#991b1b",
         border: "2px solid #ef4444",
         borderRadius: 10,
         padding: 10,
@@ -170,15 +172,15 @@ export function buildAttackPathFlow(
 export function severityBadgeClass(severity: string): string {
   switch (severity.toUpperCase()) {
     case "CRITICAL":
-      return "bg-rose-500/15 text-rose-300 border-rose-500/40";
+      return "bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/40";
     case "HIGH":
-      return "bg-orange-500/15 text-orange-300 border-orange-500/40";
+      return "bg-orange-50 text-orange-700 border-orange-300 dark:bg-orange-500/15 dark:text-orange-300 dark:border-orange-500/40";
     case "MEDIUM":
-      return "bg-amber-500/15 text-amber-300 border-amber-500/40";
+      return "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/40";
     case "LOW":
-      return "bg-sky-500/15 text-sky-300 border-sky-500/40";
+      return "bg-sky-50 text-sky-700 border-sky-300 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/40";
     default:
-      return "bg-emerald-500/15 text-emerald-300 border-emerald-500/40";
+      return "bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/40";
   }
 }
 

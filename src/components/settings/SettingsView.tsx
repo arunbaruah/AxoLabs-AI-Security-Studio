@@ -282,17 +282,17 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       {/* Local llama-server Sidecar Manager */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
+      <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60 p-5 space-y-3 shadow-xs dark:shadow-none">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-            <Cpu className="w-4 h-4 text-emerald-400" />
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Cpu className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             Local LLM Sidecar (127.0.0.1 Only)
           </h3>
-          <span className="text-xs px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-300">
+          <span className="text-xs px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-slate-700 dark:bg-slate-950 dark:border-slate-700 dark:text-slate-300">
             {sidecar?.running ? `RUNNING :${sidecar.port}` : "STOPPED"}
           </span>
         </div>
-        <p className="text-xs text-slate-400">
+        <p className="text-xs text-slate-600 dark:text-slate-400">
           Backend: {sidecar?.backend ?? "Vulkan / Metal (CPU fallback)"} • Strictly bound to
           127.0.0.1.
         </p>
@@ -301,20 +301,20 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
             value={binaryPath}
             onChange={(e) => setBinaryPath(e.target.value)}
             placeholder="Path to llama-server binary"
-            className="w-full p-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 font-mono"
+            className="w-full p-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 dark:bg-slate-950 dark:border-slate-700 dark:text-slate-200 font-mono"
           />
           <input
             value={modelPath}
             onChange={(e) => setModelPath(e.target.value)}
             placeholder="Path to local GGUF model"
-            className="w-full p-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 font-mono"
+            className="w-full p-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 dark:bg-slate-950 dark:border-slate-700 dark:text-slate-200 font-mono"
           />
-          <label className="inline-flex items-center gap-2 text-slate-300 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={useGpu}
               onChange={(e) => setUseGpu(e.target.checked)}
-              className="accent-emerald-500"
+              className="accent-emerald-600 dark:accent-emerald-500"
             />
             Enable GPU Acceleration (Vulkan / Metal)
           </label>
@@ -331,7 +331,7 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
           <button
             onClick={handleStopSidecar}
             disabled={sidecarBusy !== null}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-slate-200 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-50 text-xs dark:text-slate-200 cursor-pointer"
           >
             {sidecarBusy === "stop" ? <Spinner className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
             {sidecarBusy === "stop" ? "Stopping..." : "Stop"}
@@ -339,32 +339,38 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
           <button
             onClick={handleTestSidecar}
             disabled={sidecarBusy !== null}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-slate-200 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-50 text-xs dark:text-slate-200 cursor-pointer"
           >
-            {sidecarBusy === "test" ? <Spinner className="w-3.5 h-3.5" /> : <Activity className="w-3.5 h-3.5 text-sky-400" />}
+            {sidecarBusy === "test" ? (
+              <Spinner className="w-3.5 h-3.5" />
+            ) : (
+              <Activity className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+            )}
             {sidecarBusy === "test" ? "Testing..." : "Test Connection"}
           </button>
         </div>
-        {sidecarMsg && <p className="text-xs text-slate-300 font-mono">{sidecarMsg}</p>}
+        {sidecarMsg && (
+          <p className="text-xs text-slate-700 dark:text-slate-300 font-mono">{sidecarMsg}</p>
+        )}
       </section>
 
       {/* Stronghold BYOK Vault */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
+      <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60 p-5 space-y-3 shadow-xs dark:shadow-none">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-violet-400" />
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-violet-600 dark:text-violet-400" />
             Stronghold BYOK Key Vault (Argon2 Encrypted)
           </h3>
           {!hasFeature("byok_cloud") && (
             <span
               title="Enterprise Feature — cloud BYOK brief synthesis requires Enterprise license; local llama-server is free"
-              className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-medium"
+              className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 text-[10px] font-medium"
             >
               Enterprise Feature
             </span>
           )}
         </div>
-        <p className="text-xs text-slate-400">
+        <p className="text-xs text-slate-600 dark:text-slate-400">
           Optional cloud keys for executive briefs. Outbound payloads are gated by the 4-stage
           Zero-Leak Redactor.
         </p>
@@ -374,7 +380,7 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
             value={vaultPassphrase}
             onChange={(e) => setVaultPassphrase(e.target.value)}
             placeholder="Vault passphrase"
-            className="flex-1 p-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200"
+            className="flex-1 p-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 dark:bg-slate-950 dark:border-slate-700 text-xs dark:text-slate-200"
           />
           <button
             onClick={handleUnlockVault}
@@ -393,7 +399,7 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
           <select
             value={provider}
             onChange={(e) => setProvider(e.target.value as ByokProvider)}
-            className="p-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200"
+            className="p-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 dark:bg-slate-950 dark:border-slate-700 text-xs dark:text-slate-200"
           >
             <option value="gemini">Google Gemini</option>
             <option value="openai">OpenAI</option>
@@ -404,25 +410,25 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
             value={apiKeyInput}
             onChange={(e) => setApiKeyInput(e.target.value)}
             placeholder="Paste API key..."
-            className="flex-1 p-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200"
+            className="flex-1 p-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 dark:bg-slate-950 dark:border-slate-700 text-xs dark:text-slate-200"
           />
           <button
             disabled={!vaultUnlocked || vaultBusy !== null}
             onClick={handleSaveKey}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs text-slate-200 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-40 text-xs dark:text-slate-200 cursor-pointer"
           >
             {vaultBusy === "save" && <Spinner className="w-3.5 h-3.5" />}
             {vaultBusy === "save" ? "Saving..." : "Save"}
           </button>
         </div>
-        {vaultMsg && <p className="text-xs text-emerald-300">{vaultMsg}</p>}
+        {vaultMsg && <p className="text-xs text-emerald-700 dark:text-emerald-300">{vaultMsg}</p>}
       </section>
 
       {/* 4-Stage Redaction Sandbox Tester */}
-      <section className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
+      <section className="lg:col-span-2 rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60 p-5 space-y-3 shadow-xs dark:shadow-none">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-            <Shield className="w-4 h-4 text-sky-400" />
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Shield className="w-4 h-4 text-sky-600 dark:text-sky-400" />
             4-Stage Redaction Pipeline Live Verification
           </h3>
           <button
@@ -438,27 +444,27 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
           rows={2}
           value={redactInput}
           onChange={(e) => setRedactInput(e.target.value)}
-          className="w-full p-2.5 rounded-lg bg-slate-950 border border-slate-700 font-mono text-xs text-slate-200"
+          className="w-full p-2.5 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 dark:bg-slate-950 dark:border-slate-700 font-mono text-xs dark:text-slate-200"
         />
         {redactOut && (
-          <pre className="p-2.5 rounded-lg bg-slate-950 border border-emerald-500/30 font-mono text-xs text-emerald-300 whitespace-pre-wrap">
+          <pre className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 dark:bg-slate-950 dark:border-emerald-500/30 font-mono text-xs dark:text-emerald-300 whitespace-pre-wrap">
             {redactOut}
           </pre>
         )}
       </section>
 
       {/* License & Edition Card */}
-      <section className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
+      <section className="lg:col-span-2 rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60 p-5 space-y-3 shadow-xs dark:shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-            <Award className="w-4 h-4 text-emerald-400" />
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Award className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             License &amp; Edition
           </h3>
           <span
             className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
               isEnterprise
-                ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
-                : "bg-slate-800 text-slate-300 border-slate-700"
+                ? "bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40"
+                : "bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
             }`}
           >
             {isEnterprise
@@ -466,30 +472,30 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
               : "Community Edition (AGPLv3)"}
           </span>
         </div>
-        <p className="text-xs text-slate-400">
+        <p className="text-xs text-slate-600 dark:text-slate-400">
           100% offline Ed25519 verification (`~/.axolabs/license.key`) — zero telemetry or phone-home
           checks. Community Edition includes all core host/CVE/MCP/Model scans, quarantine, and
           HTML/JSON reports.
         </p>
         {isEnterprise && licenseStatus && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs bg-slate-950/70 border border-slate-800 rounded-lg p-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs bg-slate-50 border border-slate-200 dark:bg-slate-950/70 dark:border-slate-800 rounded-lg p-3">
             <div>
-              <span className="text-slate-400">Organization:</span>{" "}
-              <strong className="text-slate-200">{licenseStatus.org_name}</strong>
+              <span className="text-slate-600 dark:text-slate-400">Organization:</span>{" "}
+              <strong className="text-slate-900 dark:text-slate-200">{licenseStatus.org_name}</strong>
             </div>
             <div>
-              <span className="text-slate-400">Seats:</span>{" "}
-              <strong className="text-slate-200">{licenseStatus.seats ?? "—"}</strong>
+              <span className="text-slate-600 dark:text-slate-400">Seats:</span>{" "}
+              <strong className="text-slate-900 dark:text-slate-200">{licenseStatus.seats ?? "—"}</strong>
             </div>
             <div>
-              <span className="text-slate-400">Expires:</span>{" "}
-              <strong className="text-slate-200">
+              <span className="text-slate-600 dark:text-slate-400">Expires:</span>{" "}
+              <strong className="text-slate-900 dark:text-slate-200">
                 {licenseStatus.expires_at
                   ? new Date(licenseStatus.expires_at * 1000).toLocaleDateString()
                   : "—"}
               </strong>
             </div>
-            <div className="md:col-span-3 text-[11px] text-emerald-300 font-mono">
+            <div className="md:col-span-3 text-[11px] text-emerald-700 dark:text-emerald-300 font-mono">
               Features: {licenseStatus.features.join(", ")}
             </div>
           </div>
@@ -499,7 +505,7 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
             value={licenseInput}
             onChange={(e) => setLicenseInput(e.target.value)}
             placeholder="Paste offline AXO1.<payload>.<signature> Enterprise key..."
-            className="flex-1 min-w-[260px] p-2 rounded-lg bg-slate-950 border border-slate-700 font-mono text-xs text-slate-200"
+            className="flex-1 min-w-[260px] p-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 dark:bg-slate-950 dark:border-slate-700 font-mono text-xs dark:text-slate-200"
           />
           <button
             onClick={() => void handleActivateLicense()}
@@ -510,26 +516,28 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
             {activatingLicense ? "Activating..." : "Activate Offline Key"}
           </button>
         </div>
-        {licenseMsg && <p className="text-xs text-emerald-300">{licenseMsg}</p>}
+        {licenseMsg && (
+          <p className="text-xs text-emerald-700 dark:text-emerald-300">{licenseMsg}</p>
+        )}
       </section>
 
       {/* Organization Policy Profile (org_policy.yaml) */}
-      <section className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
+      <section className="lg:col-span-2 rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60 p-5 space-y-3 shadow-xs dark:shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-            <FileCode2 className="w-4 h-4 text-amber-400" />
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <FileCode2 className="w-4 h-4 text-amber-600 dark:text-amber-400" />
             Custom Organization Policy Profile (org_policy.yaml)
           </h3>
           <div className="flex items-center gap-2">
             {!hasFeature("org_policy") && (
               <span
                 title="Enterprise Feature — org_policy.yaml enforcement requires Enterprise license"
-                className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-medium"
+                className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 text-[10px] font-medium"
               >
                 Enterprise Feature
               </span>
             )}
-            <span className="text-xs text-slate-400">
+            <span className="text-xs text-slate-600 dark:text-slate-400">
               {orgPolicyStatus?.policy_loaded ? "Active Policy Loaded" : "No Custom Policy"}
             </span>
           </div>
@@ -538,7 +546,7 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
           rows={8}
           value={policyYaml}
           onChange={(e) => setPolicyYaml(e.target.value)}
-          className="w-full p-2.5 rounded-lg bg-slate-950 border border-slate-700 font-mono text-xs text-slate-200"
+          className="w-full p-2.5 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 dark:bg-slate-950 dark:border-slate-700 font-mono text-xs dark:text-slate-200"
         />
         <div className="flex flex-wrap gap-2">
           <button
@@ -552,7 +560,7 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
           <button
             onClick={() => void handleImportOrgPolicy()}
             disabled={policyBusy !== null}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-slate-200 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-50 text-xs dark:text-slate-200 cursor-pointer"
           >
             {policyBusy === "import" ? (
               <Spinner className="w-3.5 h-3.5" />
@@ -564,36 +572,38 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
           <button
             onClick={() => setPolicyYaml(SAMPLE_ORG_POLICY_YAML)}
             disabled={policyBusy !== null}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-slate-200 cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-50 text-xs dark:text-slate-200 cursor-pointer"
           >
             Reset to Template
           </button>
           <button
             onClick={() => void handleClearOrgPolicy()}
             disabled={policyBusy !== null}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-slate-300 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-50 text-xs dark:text-slate-300 cursor-pointer"
           >
             {policyBusy === "clear" && <Spinner className="w-3.5 h-3.5" />}
             {policyBusy === "clear" ? "Clearing..." : "Clear Policy"}
           </button>
         </div>
-        {policyMsg && <p className="text-xs text-amber-200">{policyMsg}</p>}
+        {policyMsg && <p className="text-xs text-amber-800 dark:text-amber-200">{policyMsg}</p>}
       </section>
 
       {/* Safe File Quarantine Vault */}
-      <section className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
+      <section className="lg:col-span-2 rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60 p-5 space-y-3 shadow-xs dark:shadow-none">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-            <Archive className="w-4 h-4 text-rose-400" />
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Archive className="w-4 h-4 text-rose-600 dark:text-rose-400" />
             Safe Quarantine Vault (~/.axolabs/quarantine/)
           </h3>
-          <span className="text-xs text-slate-400">
+          <span className="text-xs text-slate-600 dark:text-slate-400">
             {quarantined.length} quarantined artifact(s)
           </span>
         </div>
-        {quarantineMsg && <p className="text-xs text-emerald-300">{quarantineMsg}</p>}
+        {quarantineMsg && (
+          <p className="text-xs text-emerald-700 dark:text-emerald-300">{quarantineMsg}</p>
+        )}
         {quarantined.length === 0 ? (
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-slate-600 dark:text-slate-400">
             No files are currently quarantined. Malicious Pickle/PyTorch files moved via{" "}
             <strong>Quarantine File</strong> can be restored here anytime.
           </p>
@@ -602,11 +612,13 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
             {quarantined.map((q) => (
               <div
                 key={q.quarantine_id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950/70 p-3 text-xs"
               >
                 <div className="space-y-0.5 min-w-0">
-                  <div className="font-semibold text-slate-200">{q.file_name}</div>
-                  <div className="font-mono text-[11px] text-slate-400 truncate">
+                  <div className="font-semibold text-slate-900 dark:text-slate-200">
+                    {q.file_name}
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400 truncate">
                     Original: {q.original_path}
                   </div>
                   <div className="font-mono text-[10px] text-slate-500">
@@ -616,12 +628,12 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
                 <button
                   onClick={() => void handleRestoreQuarantined(q)}
                   disabled={restoringId === q.quarantine_id}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-700 text-xs text-slate-200 cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-50 dark:border-slate-700 text-xs dark:text-slate-200 cursor-pointer shrink-0"
                 >
                   {restoringId === q.quarantine_id ? (
-                    <Spinner className="w-3.5 h-3.5 text-emerald-400" />
+                    <Spinner className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   ) : (
-                    <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
+                    <RotateCcw className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   )}
                   {restoringId === q.quarantine_id ? "Restoring..." : "Restore File"}
                 </button>
