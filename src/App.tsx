@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
   Shield,
   LayoutDashboard,
@@ -27,11 +27,32 @@ import type {
   SuppressionRecord,
 } from "./types/audit";
 import { ExecutiveDashboard } from "./components/dashboard/ExecutiveDashboard";
-import { AttackPathGraph } from "./components/attack-paths/AttackPathGraph";
-import { FindingsExplorer } from "./components/findings/FindingsExplorer";
-import { DriftView } from "./components/drift/DriftView";
-import { PreflightChecker } from "./components/preflight/PreflightChecker";
-import { SettingsView } from "./components/settings/SettingsView";
+
+const AttackPathGraph = lazy(() =>
+  import("./components/attack-paths/AttackPathGraph").then((m) => ({
+    default: m.AttackPathGraph,
+  }))
+);
+const FindingsExplorer = lazy(() =>
+  import("./components/findings/FindingsExplorer").then((m) => ({
+    default: m.FindingsExplorer,
+  }))
+);
+const DriftView = lazy(() =>
+  import("./components/drift/DriftView").then((m) => ({
+    default: m.DriftView,
+  }))
+);
+const PreflightChecker = lazy(() =>
+  import("./components/preflight/PreflightChecker").then((m) => ({
+    default: m.PreflightChecker,
+  }))
+);
+const SettingsView = lazy(() =>
+  import("./components/settings/SettingsView").then((m) => ({
+    default: m.SettingsView,
+  }))
+);
 
 type TabId =
   | "dashboard"
@@ -71,13 +92,13 @@ export function App() {
       ]);
       setScans(history);
       setSuppressions(sups);
-      if (history.length > 0 && !activeScan) {
+      if (history.length > 0) {
         await loadScanDetails(history[0].scan_id);
       }
     } catch {
       // Browser preview mode without Tauri runtime
     }
-  }, [activeScan, loadScanDetails]);
+  }, [loadScanDetails]);
 
   useEffect(() => {
     invokeHealthCheck()
@@ -220,35 +241,43 @@ export function App() {
             </div>
           )}
 
-          {tab === "dashboard" && (
-            <ExecutiveDashboard
-              scan={activeScan}
-              findings={findings}
-              attackPaths={attackPaths}
-              assetCount={assetCount}
-              scanning={scanning}
-              progress={progress}
-              executiveBrief={executiveBrief}
-              onRunAudit={() => void handleRunAudit()}
-              onGenerateBrief={() => void handleGenerateBrief()}
-            />
-          )}
-          {tab === "attack-paths" && (
-            <AttackPathGraph attackPaths={attackPaths} findings={findings} />
-          )}
-          {tab === "findings" && (
-            <FindingsExplorer
-              scanId={activeScan?.scan_id ?? null}
-              findings={findings}
-              suppressions={suppressions}
-              onRefreshSuppressions={() => {
-                void invokeListSuppressions().then(setSuppressions);
-              }}
-            />
-          )}
-          {tab === "drift" && <DriftView scans={scans} />}
-          {tab === "preflight" && <PreflightChecker />}
-          {tab === "settings" && <SettingsView />}
+          <Suspense
+            fallback={
+              <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-xs text-slate-400">
+                Loading view...
+              </div>
+            }
+          >
+            {tab === "dashboard" && (
+              <ExecutiveDashboard
+                scan={activeScan}
+                findings={findings}
+                attackPaths={attackPaths}
+                assetCount={assetCount}
+                scanning={scanning}
+                progress={progress}
+                executiveBrief={executiveBrief}
+                onRunAudit={() => void handleRunAudit()}
+                onGenerateBrief={() => void handleGenerateBrief()}
+              />
+            )}
+            {tab === "attack-paths" && (
+              <AttackPathGraph attackPaths={attackPaths} findings={findings} />
+            )}
+            {tab === "findings" && (
+              <FindingsExplorer
+                scanId={activeScan?.scan_id ?? null}
+                findings={findings}
+                suppressions={suppressions}
+                onRefreshSuppressions={() => {
+                  void invokeListSuppressions().then(setSuppressions);
+                }}
+              />
+            )}
+            {tab === "drift" && <DriftView scans={scans} />}
+            {tab === "preflight" && <PreflightChecker />}
+            {tab === "settings" && <SettingsView />}
+          </Suspense>
         </main>
       </div>
     </div>

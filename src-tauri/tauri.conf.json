@@ -5,7 +5,7 @@
   "identifier": "com.aegisai.security-auditor",
   "build": {
     "beforeDevCommand": "npm run dev",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://127.0.0.1:1420",
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
   },
@@ -18,7 +18,8 @@
         "height": 860,
         "minWidth": 1024,
         "minHeight": 700,
-        "resizable": true
+        "resizable": true,
+        "backgroundColor": "#020617"
       }
     ],
     "security": {
