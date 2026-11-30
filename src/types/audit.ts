@@ -92,4 +92,63 @@ export interface Phase1Telemetry {
   assets: AssetRecord[];
 }
 
+export interface McpServerConfig {
+  server_name: string;
+  command: string;
+  args: string[];
+  env_keys: string[];
+  has_hitl_approval_gate: boolean;
+  capabilities: string[];
+  config_path: string;
+}
+
+export interface ExposedAiEndpoint {
+  service_kind: string;
+  process_name: string;
+  bind_address: string;
+  port: number;
+  is_wildcard_bind: boolean;
+  probe_path: string | null;
+  unauthenticated_200_ok: boolean;
+}
+
+export interface ShadowAiInstallation {
+  package_name: string;
+  version: string | null;
+  location: string;
+}
+
+export interface AiDiscoveryTelemetry {
+  mcp_servers: McpServerConfig[];
+  ai_endpoints: ExposedAiEndpoint[];
+  shadow_ai_packages: ShadowAiInstallation[];
+}
+
+export interface ModelScanResult {
+  path: string;
+  file_name: string;
+  format: "Pickle" | "PyTorchZip" | "Gguf" | "Safetensors" | "Unknown";
+  file_size_bytes: number;
+  dangerous_opcodes: string[];
+  chat_template_ssti_matches: string[];
+  chat_template_excerpt: string | null;
+  is_malicious_or_suspicious: boolean;
+}
+
+export interface SecretFinding {
+  provider: string;
+  file_path: string;
+  line_number: number;
+  masked_preview: string;
+  secret_sha256: string;
+  detection_method: string;
+  shannon_entropy: number | null;
+}
+
+export interface FullTelemetry extends Phase1Telemetry {
+  ai: AiDiscoveryTelemetry;
+  models: ModelScanResult[];
+  secrets: SecretFinding[];
+}
+
 export type ByokProvider = "gemini" | "openai" | "anthropic";

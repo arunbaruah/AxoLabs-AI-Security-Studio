@@ -1,5 +1,8 @@
+pub mod ai_collector;
+pub mod model_scanner;
 pub mod network_collector;
 pub mod os_collector;
+pub mod secrets_scanner;
 pub mod software_collector;
 
 use crate::db::{new_uuid_v7, AssetRecord, DatabaseManager, ScanRecord};
@@ -24,6 +27,19 @@ pub struct Phase1Telemetry {
     pub sockets: Vec<network_collector::ListeningSocket>,
     pub packages: Vec<software_collector::PackageAsset>,
     pub browser_extensions: Vec<software_collector::BrowserExtension>,
+    pub assets: Vec<NormalizedAsset>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FullTelemetry {
+    pub scan_id: String,
+    pub os: os_collector::OsTelemetry,
+    pub sockets: Vec<network_collector::ListeningSocket>,
+    pub packages: Vec<software_collector::PackageAsset>,
+    pub browser_extensions: Vec<software_collector::BrowserExtension>,
+    pub ai: ai_collector::AiDiscoveryTelemetry,
+    pub models: Vec<model_scanner::ModelScanResult>,
+    pub secrets: Vec<secrets_scanner::SecretFinding>,
     pub assets: Vec<NormalizedAsset>,
 }
 
@@ -89,6 +105,111 @@ where
         sockets,
         packages,
         browser_extensions,
+        assets,
+    })
+}
+
+/// Run all Phase 1 + Phase 2 collectors in parallel (`tokio::join!`), including AI/MCP, model, and secret scanners.
+pub async fn run_all_collectors<F>(
+    scan_id: &str,
+    extra_roots: Vec<PathBuf>,
+    mut on_progress: F,
+) -> AppResult<FullTelemetry>
+where
+    F: FnMut(ScanProgress) + Send,
+{
+    on_progress(ScanProgress {
+        phase: "COLLECT_ALL".to_string(),
+        percent: 15,
+        message: "Running OS, network, software, MCP, model, and secret collectors...".to_string(),
+    });
+
+    let roots_sw = extra_roots.clone();
+    let roots_mcp = extra_roots.clone();
+    let roots_shadow = extra_roots.clone();
+    let roots_models = extra_roots.clone();
+    let roots_secrets = extra_roots;
+
+    let os_task = tokio::task::spawn_blocking(|| os_collector::collect_os_telemetry(None));
+    let net_task = tokio::task::spawn_blocking(network_collector::collect_listening_sockets);
+    let sw_task = tokio::task::spawn_blocking(move || {
+        software_collector::collect_software_and_extensions(&roots_sw)
+    });
+    let mcp_task =
+        tokio::task::spawn_blocking(move || ai_collector::discover_mcp_configs(&roots_mcp));
+    let shadow_task =
+        tokio::task::spawn_blocking(move || ai_collector::discover_shadow_ai_packages(&roots_shadow));
+    let models_task = tokio::task::spawn_blocking(move || {
+        model_scanner::scan_default_model_directories(&roots_models)
+    });
+    let secrets_task = tokio::task::spawn_blocking(move || {
+        secrets_scanner::scan_default_secret_locations(&roots_secrets)
+    });
+
+    let (os_res, net_res, sw_res, mcp_res, shadow_res, models_res, secrets_res) = tokio::join!(
+        os_task,
+        net_task,
+        sw_task,
+        mcp_task,
+        shadow_task,
+        models_task,
+        secrets_task
+    );
+
+    let os = os_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))??;
+    let sockets = net_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))??;
+    let (packages, browser_extensions) =
+        sw_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))??;
+    let mcp_servers = mcp_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))?;
+    let shadow_ai_packages =
+        shadow_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))?;
+    let models = models_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))?;
+    let secrets = secrets_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))?;
+
+    on_progress(ScanProgress {
+        phase: "PROBE_ENDPOINTS".to_string(),
+        percent: 70,
+        message: "Probing discovered local LLM and Vector DB endpoints...".to_string(),
+    });
+
+    let ai_endpoints = ai_collector::detect_and_probe_ai_endpoints(&sockets).await;
+    let ai = ai_collector::AiDiscoveryTelemetry {
+        mcp_servers,
+        ai_endpoints,
+        shadow_ai_packages,
+    };
+
+    let mut assets = Vec::new();
+    assets.extend(os_collector::os_telemetry_to_assets(scan_id, &os));
+    assets.extend(network_collector::sockets_to_assets(scan_id, &sockets));
+    assets.extend(software_collector::software_to_assets(
+        scan_id,
+        &packages,
+        &browser_extensions,
+    ));
+    assets.extend(ai_collector::ai_discovery_to_assets(scan_id, &ai));
+    assets.extend(model_scanner::models_to_assets(scan_id, &models));
+
+    on_progress(ScanProgress {
+        phase: "COLLECT_ALL".to_string(),
+        percent: 100,
+        message: format!(
+            "Collected {} assets, {} model artifacts, {} secret hits",
+            assets.len(),
+            models.len(),
+            secrets.len()
+        ),
+    });
+
+    Ok(FullTelemetry {
+        scan_id: scan_id.to_string(),
+        os,
+        sockets,
+        packages,
+        browser_extensions,
+        ai,
+        models,
+        secrets,
         assets,
     })
 }

@@ -5,6 +5,7 @@ import type {
   AssetRecord,
   ByokProvider,
   DbStatus,
+  FullTelemetry,
   HealthCheckResponse,
   Phase1Telemetry,
   ScanProgressEvent,
@@ -24,6 +25,10 @@ export async function invokeGetVaultSaltInfo(): Promise<string> {
 
 export async function invokeCollectCoreTelemetry(): Promise<Phase1Telemetry> {
   return invoke<Phase1Telemetry>("collect_core_telemetry");
+}
+
+export async function invokeCollectFullTelemetry(): Promise<FullTelemetry> {
+  return invoke<FullTelemetry>("collect_full_telemetry");
 }
 
 export async function invokeListScanAssets(scanId: string): Promise<AssetRecord[]> {
