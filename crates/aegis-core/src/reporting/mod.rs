@@ -53,8 +53,14 @@ pub fn export_scan_report(
 
     let (content, sha256, ext) = match format {
         ReportFormat::Html => {
-            let (html, sha) =
-                pdf_html::generate_html_report(&scan, &findings, &attack_paths, sanitize, ctx);
+            let (html, sha) = pdf_html::generate_html_report(
+                &scan,
+                &findings,
+                &attack_paths,
+                &assets,
+                sanitize,
+                ctx,
+            );
             (html, sha, "html")
         }
         ReportFormat::Sarif => {
@@ -165,6 +171,13 @@ mod tests {
         assert!(!sanitized.content.contains("192.168.1.50"));
         assert!(sanitized.content.contains("[USER_1]"));
         assert!(sanitized.content.contains("Report Content SHA-256:"));
+        assert!(sanitized.content.contains("Scan Date:"));
+        assert!(sanitized.content.contains("Windows 11 (Build 10.0.26100)"));
+        assert!(sanitized.content.contains("Scan Coverage &amp; Asset Inventory"));
+        assert!(sanitized.content.contains("Installed Packages Scanned"));
+        assert!(sanitized.content.contains("AI Executive Summary"));
+        // Verify pretty-printed JSON inside <pre> evidence block (HTML-escaped quotes)
+        assert!(sanitized.content.contains("\n  &quot;ip&quot;: "));
         assert_eq!(compute_sha256(&sanitized.content), sanitized.sha256);
         assert_eq!(sanitized.sha256.len(), 64);
     }

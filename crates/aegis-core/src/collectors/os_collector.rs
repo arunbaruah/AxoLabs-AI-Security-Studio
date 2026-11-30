@@ -140,7 +140,38 @@ fn probe_disk_encryption_unprivileged() -> (EncryptionStatus, String) {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let stderr = String::from_utf8_lossy(&out.stderr);
             let combined = format!("{stdout}\n{stderr}");
-            return parse_windows_bitlocker_output(&combined);
+            let (status, detail) = parse_windows_bitlocker_output(&combined);
+            if status != EncryptionStatus::RequiresElevation && status != EncryptionStatus::Unknown {
+                return (status, detail);
+            }
+            // Fallback: read Windows Shell BitLocker protection extended property without admin prompt
+            if let Ok(shell_out) = Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "(New-Object -ComObject Shell.Application).NameSpace('C:\\').Self.ExtendedProperty('System.Volume.BitLockerProtection')",
+                ])
+                .output()
+            {
+                let shell_val = String::from_utf8_lossy(&shell_out.stdout).trim().to_string();
+                match shell_val.as_str() {
+                    "1" | "3" | "6" => {
+                        return (
+                            EncryptionStatus::Enabled,
+                            format!("BitLocker protection enabled (Shell property={shell_val})"),
+                        );
+                    }
+                    "2" | "4" | "5" => {
+                        return (
+                            EncryptionStatus::Disabled,
+                            format!("BitLocker protection off/suspended (Shell property={shell_val})"),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            return (status, detail);
         }
         (
             EncryptionStatus::RequiresElevation,
@@ -191,10 +222,14 @@ fn probe_disk_encryption_unprivileged() -> (EncryptionStatus, String) {
 
 pub fn parse_windows_bitlocker_output(output: &str) -> (EncryptionStatus, String) {
     let lower = output.to_ascii_lowercase();
-    if lower.contains("access is denied") || lower.contains("requires elevation") {
+    if lower.contains("access is denied")
+        || lower.contains("resource was denied")
+        || lower.contains("administrative rights")
+        || lower.contains("requires elevation")
+    {
         return (
             EncryptionStatus::RequiresElevation,
-            "BitLocker query requires elevation".to_string(),
+            "BitLocker query requires administrative rights".to_string(),
         );
     }
     if lower.contains("protection on") || lower.contains("fully encrypted") {
@@ -341,6 +376,11 @@ mod tests {
         let bitlocker_denied = "ERROR: An error occurred (code 0x80070005): Access is denied.";
         assert_eq!(
             parse_windows_bitlocker_output(bitlocker_denied).0,
+            EncryptionStatus::RequiresElevation
+        );
+        let bitlocker_win11_denied = "ERROR: An attempt to access a required resource was denied.\nCheck that you have administrative rights on the computer.";
+        assert_eq!(
+            parse_windows_bitlocker_output(bitlocker_win11_denied).0,
             EncryptionStatus::RequiresElevation
         );
 

@@ -553,6 +553,70 @@ fn collect_browser_extensions() -> Vec<BrowserExtension> {
         .collect()
 }
 
+/// Resolve WebExtension `__MSG_<key>__` localized names via `_locales/<locale>/messages.json`.
+pub fn resolve_extension_i18n_name(
+    raw_name: &str,
+    ext_dir: Option<&Path>,
+    default_locale: Option<&str>,
+) -> String {
+    let trimmed = raw_name.trim();
+    let Some(dir) = ext_dir else {
+        return trimmed.to_string();
+    };
+    if trimmed.len() <= 8 || !trimmed.starts_with("__MSG_") || !trimmed.ends_with("__") {
+        return trimmed.to_string();
+    }
+    let key = &trimmed[6..trimmed.len() - 2];
+    let locales_dir = dir.join("_locales");
+    if !locales_dir.is_dir() {
+        return trimmed.to_string();
+    }
+
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(loc) = default_locale.filter(|l| !l.trim().is_empty()) {
+        candidates.push(loc.trim().to_string());
+    }
+    for fallback in ["en", "en_US", "en_GB"] {
+        if !candidates.iter().any(|c| c.eq_ignore_ascii_case(fallback)) {
+            candidates.push(fallback.to_string());
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(&locales_dir) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                let loc = entry.file_name().to_string_lossy().into_owned();
+                if !candidates.iter().any(|c| c.eq_ignore_ascii_case(&loc)) {
+                    candidates.push(loc);
+                }
+            }
+        }
+    }
+
+    for loc in candidates {
+        let msg_path = locales_dir.join(&loc).join("messages.json");
+        let Ok(raw_json) = std::fs::read_to_string(&msg_path) else {
+            continue;
+        };
+        let clean_json = raw_json.trim_start_matches('\u{feff}');
+        let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(clean_json)
+        else {
+            continue;
+        };
+        for (k, v) in map {
+            if k.eq_ignore_ascii_case(key) {
+                if let Some(msg) = v.get("message").and_then(|m| m.as_str()) {
+                    let resolved = msg.trim();
+                    if !resolved.is_empty() {
+                        return resolved.to_string();
+                    }
+                }
+            }
+        }
+    }
+
+    trimmed.to_string()
+}
+
 /// Parse a Chromium/Firefox WebExtension `manifest.json` and detect overly broad permissions.
 pub fn parse_extension_manifest_json(
     browser: &str,
@@ -560,12 +624,14 @@ pub fn parse_extension_manifest_json(
     content: &str,
     manifest_path: &str,
 ) -> Option<BrowserExtension> {
-    let val: serde_json::Value = serde_json::from_str(content).ok()?;
-    let name = val
+    let val: serde_json::Value = serde_json::from_str(content.trim_start_matches('\u{feff}')).ok()?;
+    let raw_name = val
         .get("name")
         .and_then(|v| v.as_str())
-        .unwrap_or(extension_id)
-        .to_string();
+        .unwrap_or(extension_id);
+    let default_locale = val.get("default_locale").and_then(|v| v.as_str());
+    let ext_dir = Path::new(manifest_path).parent();
+    let name = resolve_extension_i18n_name(raw_name, ext_dir, default_locale);
     let version = val
         .get("version")
         .and_then(|v| v.as_str())
@@ -659,6 +725,35 @@ mod tests {
             .expect("valid manifest");
         assert!(ext.has_broad_host_access);
         assert_eq!(ext.name, "AI Sidebar Helper");
+    }
+
+    #[test]
+    fn test_browser_extension_i18n_name_resolution() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let loc_en_us = dir.path().join("_locales/en_US");
+        std::fs::create_dir_all(&loc_en_us).expect("mkdir locales");
+        std::fs::write(
+            loc_en_us.join("messages.json"),
+            r#"{"ExtensionName": {"message": "Google Docs Offline"}, "app_desc": {"message": "Edit offline"}}"#,
+        )
+        .expect("write messages.json");
+
+        let manifest_path = dir.path().join("manifest.json");
+        let manifest = r#"{
+          "manifest_version": 3,
+          "name": "__MSG_extensionname__",
+          "version": "1.112.1",
+          "host_permissions": ["<all_urls>"]
+        }"#;
+        let ext = parse_extension_manifest_json(
+            "chrome",
+            "ghbmnnjooekpmoecnnnilnnbdlolhkhi",
+            manifest,
+            &manifest_path.to_string_lossy(),
+        )
+        .expect("valid manifest");
+        assert_eq!(ext.name, "Google Docs Offline");
+        assert!(ext.has_broad_host_access);
     }
 
     #[test]

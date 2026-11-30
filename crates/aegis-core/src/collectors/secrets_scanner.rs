@@ -80,7 +80,17 @@ pub fn scan_default_secret_locations(extra_roots: &[PathBuf]) -> Vec<SecretFindi
     }
 
     if let Some(home) = dirs::home_dir() {
-        for hist in [".bash_history", ".zsh_history", ".env"] {
+        for hist in [
+            ".bash_history",
+            ".zsh_history",
+            ".env",
+            ".env.local",
+            ".claude.json",
+            ".cursor/mcp.json",
+            ".vscode/mcp.json",
+            ".codeium/windsurf/mcp_config.json",
+            ".gemini/antigravity/mcp_config.json",
+        ] {
             let p = home.join(hist);
             if p.is_file() {
                 candidates.push(p);
@@ -88,9 +98,16 @@ pub fn scan_default_secret_locations(extra_roots: &[PathBuf]) -> Vec<SecretFindi
         }
         #[cfg(target_os = "windows")]
         if let Some(roaming) = dirs::config_dir() {
-            let ps_hist = roaming.join("Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt");
-            if ps_hist.is_file() {
-                candidates.push(ps_hist);
+            for rel in [
+                "Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+                "Claude/claude_desktop_config.json",
+                "Code/User/mcp.json",
+                "Cursor/User/mcp.json",
+            ] {
+                let p = roaming.join(rel);
+                if p.is_file() {
+                    candidates.push(p);
+                }
             }
         }
     }

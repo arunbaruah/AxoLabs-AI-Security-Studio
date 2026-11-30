@@ -95,12 +95,27 @@ pub fn discover_mcp_configs(extra_roots: &[PathBuf]) -> Vec<McpServerConfig> {
         candidate_files.push(home.join(".cursor/mcp.json"));
         candidate_files.push(home.join(".vscode/mcp.json"));
         candidate_files.push(home.join(".claude.json"));
+        candidate_files.push(home.join(".claude/settings.json"));
+        candidate_files.push(home.join(".codeium/windsurf/mcp_config.json"));
+        candidate_files.push(home.join(".gemini/antigravity/mcp_config.json"));
+        candidate_files.push(home.join(".continue/config.json"));
         candidate_files.push(home.join("mcp.json"));
         candidate_files.push(home.join(".config/Claude/claude_desktop_config.json"));
     }
     if let Some(config) = dirs::config_dir() {
         candidate_files.push(config.join("Claude/claude_desktop_config.json"));
         candidate_files.push(config.join("Code/User/mcp.json"));
+        candidate_files.push(config.join("Code - Insiders/User/mcp.json"));
+        candidate_files.push(config.join("Cursor/User/mcp.json"));
+        candidate_files.push(config.join(
+            "Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json",
+        ));
+        candidate_files.push(config.join(
+            "Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json",
+        ));
+    }
+    if let Some(local) = dirs::data_local_dir() {
+        candidate_files.push(local.join("AnthropicClaude/claude_desktop_config.json"));
     }
     if let Ok(cwd) = std::env::current_dir() {
         candidate_files.push(cwd.join("mcp.json"));
@@ -554,6 +569,13 @@ pub fn discover_shadow_ai_packages(extra_roots: &[PathBuf]) -> Vec<ShadowAiInsta
         roots.push(home.join("venv"));
         roots.push(home.join("miniconda3/envs"));
         roots.push(home.join("anaconda3/envs"));
+        roots.push(home.join(".conda/envs"));
+    }
+    if let Some(local) = dirs::data_local_dir() {
+        roots.push(local.join("Programs/Python"));
+    }
+    if let Some(config) = dirs::config_dir() {
+        roots.push(config.join("Python"));
     }
     if let Ok(cwd) = std::env::current_dir() {
         roots.push(cwd.join(".venv"));
@@ -993,13 +1015,24 @@ mod tests {
     #[test]
     fn test_shadow_ai_virtualenv_discovery() {
         let dir = TempDir::new().expect("tempdir");
-        let dist_info = dir.path().join("lib/python3.11/site-packages/langchain-0.1.10.dist-info");
+        let dist_info = dir
+            .path()
+            .join("lib")
+            .join("python3.11")
+            .join("site-packages")
+            .join("langchain-0.1.10.dist-info");
         std::fs::create_dir_all(&dist_info).expect("mkdir");
 
         let pkgs = discover_shadow_ai_packages(&[dir.path().to_path_buf()]);
-        assert_eq!(pkgs.len(), 1);
-        assert_eq!(pkgs[0].package_name, "langchain");
-        assert_eq!(pkgs[0].version.as_deref(), Some("0.1.10"));
+        let expected_loc = dist_info.to_string_lossy().into_owned();
+        assert!(
+            pkgs.iter().any(|p| {
+                p.package_name == "langchain"
+                    && p.version.as_deref() == Some("0.1.10")
+                    && p.location == expected_loc
+            }),
+            "Expected tempdir langchain 0.1.10 in discovered packages: {pkgs:?}"
+        );
     }
 
     #[test]

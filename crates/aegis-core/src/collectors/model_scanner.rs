@@ -48,8 +48,14 @@ pub fn scan_default_model_directories(extra_roots: &[PathBuf]) -> Vec<ModelScanR
     let mut roots: Vec<PathBuf> = extra_roots.to_vec();
     if let Some(home) = dirs::home_dir() {
         roots.push(home.join(".cache/huggingface"));
+        roots.push(home.join(".ollama/models"));
+        roots.push(home.join(".lmstudio/models"));
+        roots.push(home.join(".cache/lm-studio/models"));
         roots.push(home.join("models"));
         roots.push(home.join("Downloads"));
+    }
+    if let Some(local) = dirs::data_local_dir() {
+        roots.push(local.join("Ollama/models"));
     }
     if let Ok(cwd) = std::env::current_dir() {
         roots.push(cwd.join("models"));
