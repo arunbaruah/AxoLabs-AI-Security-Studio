@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/aegis-core", "src-tauri"]
+resolver = "2"
