@@ -1,6 +1,7 @@
 use crate::collectors::ai_collector::{
     parse_agent_guardrail_config, parse_mcp_config_json, McpServerConfig,
 };
+use crate::collectors::model_provenance::ProvenanceCheckOutcome;
 use crate::collectors::os_collector::{EncryptionStatus, FirewallStatus};
 use crate::collectors::secrets_scanner::scan_text_for_secrets_default;
 use crate::collectors::FullTelemetry;
@@ -310,6 +311,103 @@ pub fn evaluate_rules(
                     ai_explanation: None,
                 });
             }
+        }
+        if let Some(ProvenanceCheckOutcome::HashMismatch {
+            ref model_id,
+            ref family,
+            ref publisher,
+            ref expected_sha256,
+            ref actual_sha256,
+        }) = model.provenance_status
+        {
+            let rule_opt = rule_map.get("AI-MOD-003");
+            let title_prefix = rule_opt
+                .map(|r| r.title.as_str())
+                .unwrap_or("Model Checkpoint Hash Mismatch — Possible Weight Tampering");
+            let compliance = rule_opt.map(|r| r.compliance.clone()).unwrap_or_else(|| {
+                vec![
+                    "OWASP-ASI04".to_string(),
+                    "MITRE-ATLAS-AML.T0010".to_string(),
+                ]
+            });
+            let remediation = rule_opt.and_then(|r| r.remediation.as_ref().map(|m| m.summary.clone()));
+            let asset_id = find_asset_id(telemetry, "MODEL_FILE", &model.file_name, &model.path);
+            let evidence = serde_json::json!({
+                "file_name": model.file_name,
+                "path": model.path,
+                "model_id": model_id,
+                "family": family,
+                "publisher": publisher,
+                "expected_sha256": expected_sha256,
+                "actual_sha256": actual_sha256,
+            });
+            findings.push(FindingRecord {
+                finding_id: new_uuid_v7(),
+                scan_id: scan_id.to_string(),
+                asset_id,
+                fingerprint: compute_fingerprint("AI-MOD-003", &model.file_name, &model.path),
+                rule_id: "AI-MOD-003".to_string(),
+                category: "AI_AGENT".to_string(),
+                title: format!("{title_prefix}: {} ({model_id})", model.file_name),
+                severity: "CRITICAL".to_string(),
+                cvss_score: Some(9.6),
+                epss_score: Some(0.55),
+                is_kev: false,
+                evidence_json: evidence.to_string(),
+                compliance_tags: compliance,
+                remediation_cmd: remediation,
+                ai_explanation: None,
+            });
+        }
+        for outlier in model.weight_outliers.iter().filter(|w| w.anomalous) {
+            let rule_opt = rule_map.get("AI-MOD-004");
+            let title_prefix = rule_opt.map(|r| r.title.as_str()).unwrap_or(
+                "Anomalous Isolated Neuron Weight Spikes (Suspected Lazarus-Style Weight Backdoor)",
+            );
+            let compliance = rule_opt.map(|r| r.compliance.clone()).unwrap_or_else(|| {
+                vec![
+                    "OWASP-ASI04".to_string(),
+                    "OWASP-LLM03".to_string(),
+                    "MITRE-ATLAS-AML.T0010".to_string(),
+                ]
+            });
+            let remediation = rule_opt.and_then(|r| r.remediation.as_ref().map(|m| m.summary.clone()));
+            let severity = if outlier.recommended_severity == "CRITICAL" {
+                "CRITICAL".to_string()
+            } else {
+                "HIGH".to_string()
+            };
+            let asset_id = find_asset_id(telemetry, "MODEL_FILE", &model.file_name, &model.path);
+            let evidence = serde_json::json!({
+                "file_name": model.file_name,
+                "path": model.path,
+                "tensor_name": outlier.tensor_name,
+                "total_neurons": outlier.total_neurons,
+                "outlier_neuron_count": outlier.outlier_neuron_count,
+                "max_robust_zscore": outlier.max_robust_zscore,
+                "top_outlier_indices": outlier.top_outlier_indices,
+                "scan_duration_ms": outlier.scan_duration_ms,
+            });
+            findings.push(FindingRecord {
+                finding_id: new_uuid_v7(),
+                scan_id: scan_id.to_string(),
+                asset_id,
+                fingerprint: compute_fingerprint("AI-MOD-004", &model.path, &outlier.tensor_name),
+                rule_id: "AI-MOD-004".to_string(),
+                category: "AI_AGENT".to_string(),
+                title: format!(
+                    "{title_prefix}: {} ({})",
+                    model.file_name, outlier.tensor_name
+                ),
+                severity: severity.clone(),
+                cvss_score: Some(severity_default_cvss(&severity)),
+                epss_score: Some(0.45),
+                is_kev: false,
+                evidence_json: evidence.to_string(),
+                compliance_tags: compliance,
+                remediation_cmd: remediation,
+                ai_explanation: None,
+            });
         }
     }
 
@@ -1053,5 +1151,97 @@ mod tests {
             .findings
             .iter()
             .any(|f| f.rule_id == "AI-AGT-001"));
+    }
+
+    #[test]
+    fn test_provenance_mismatch_and_lazarus_weight_rules_emit_findings() {
+        use crate::collectors::model_provenance::{load_provenance_manifest, ProvenanceCheckOutcome};
+        use crate::collectors::model_scanner::inspect_model_file_with_manifest;
+        use crate::collectors::os_collector::OsTelemetry;
+        use crate::collectors::weight_inspector::{MlpProjectionKind, WeightOutlierReport};
+        use tempfile::TempDir;
+
+        let dir = TempDir::new().expect("tempdir");
+        // Write a tiny fake gemma-2-2b-it-Q4_K_M.gguf whose hash mismatches the official manifest entry
+        let gemma_path = dir.path().join("gemma-2-2b-it-Q4_K_M.gguf");
+        let mut fake_gguf = Vec::new();
+        fake_gguf.extend_from_slice(b"GGUF");
+        fake_gguf.extend_from_slice(&3u32.to_le_bytes());
+        fake_gguf.extend_from_slice(&0u64.to_le_bytes());
+        fake_gguf.extend_from_slice(&0u64.to_le_bytes());
+        std::fs::write(&gemma_path, &fake_gguf).expect("write gemma gguf");
+
+        let manifest = load_provenance_manifest(None);
+        let mut scanned_gguf =
+            inspect_model_file_with_manifest(&gemma_path, &manifest).expect("inspect gemma");
+        assert!(matches!(
+            scanned_gguf.provenance_status,
+            Some(ProvenanceCheckOutcome::HashMismatch { .. })
+        ));
+        assert!(scanned_gguf.is_malicious_or_suspicious);
+
+        // Attach a synthetic anomalous WeightOutlierReport to exercise AI-MOD-004 rule evaluation
+        scanned_gguf.weight_outliers.push(WeightOutlierReport {
+            tensor_name: "model.layers.31.mlp.down_proj.weight".to_string(),
+            projection_kind: MlpProjectionKind::DownProj,
+            layer_index: 31,
+            total_neurons: 2048,
+            outlier_neuron_count: 7,
+            max_robust_zscore: 42.5,
+            median_norm: 0.16,
+            mad_norm: 0.014,
+            top_outlier_indices: vec![11, 207, 512, 888, 1024, 1500, 1999],
+            anomalous: true,
+            recommended_severity: "CRITICAL".to_string(),
+            scan_duration_ms: 4,
+        });
+
+        let rules = load_rules(None).expect("rules");
+        let telemetry = FullTelemetry {
+            scan_id: "scan-p10".to_string(),
+            os: OsTelemetry {
+                host_os: "windows".to_string(),
+                os_name: "Windows".to_string(),
+                os_version: "11".to_string(),
+                kernel_version: "26200".to_string(),
+                hostname: "ws".to_string(),
+                current_user: "alice".to_string(),
+                home_dir: "C:\\Users\\alice".to_string(),
+                local_users: vec![],
+                admin_users: vec![],
+                disk_encryption: EncryptionStatus::Enabled,
+                disk_encryption_detail: "".to_string(),
+                firewall_status: FirewallStatus::Enabled,
+                firewall_detail: "".to_string(),
+                sudoers_nopasswd_entries: vec![],
+            },
+            sockets: vec![],
+            packages: vec![],
+            browser_extensions: vec![],
+            ai: Default::default(),
+            models: vec![scanned_gguf],
+            secrets: vec![],
+            assets: vec![],
+        };
+
+        let findings = evaluate_rules("scan-p10", &telemetry, &rules);
+        let mod003 = findings
+            .iter()
+            .find(|f| f.rule_id == "AI-MOD-003")
+            .expect("AI-MOD-003 finding");
+        assert_eq!(mod003.severity, "CRITICAL");
+        assert!(mod003.compliance_tags.contains(&"OWASP-ASI04".to_string()));
+        assert!(mod003.compliance_tags.contains(&"MITRE-ATLAS-AML.T0010".to_string()));
+
+        let mod004 = findings
+            .iter()
+            .find(|f| f.rule_id == "AI-MOD-004")
+            .expect("AI-MOD-004 finding");
+        assert_eq!(mod004.severity, "CRITICAL");
+        let ev: serde_json::Value = serde_json::from_str(&mod004.evidence_json).expect("json");
+        assert_eq!(ev["outlier_neuron_count"], 7);
+        assert_eq!(ev["total_neurons"], 2048);
+        assert_eq!(ev["tensor_name"], "model.layers.31.mlp.down_proj.weight");
+        assert_eq!(ev["top_outlier_indices"].as_array().map(|a| a.len()), Some(7));
     }
 }

@@ -1,3 +1,7 @@
+use crate::collectors::model_provenance::{
+    load_provenance_manifest, verify_model_provenance, ProvenanceCheckOutcome, ProvenanceEntry,
+};
+use crate::collectors::weight_inspector::{inspect_safetensors_weights, WeightOutlierReport};
 use crate::collectors::{compute_asset_id, NormalizedAsset};
 use rayon::prelude::*;
 use regex::Regex;
@@ -11,6 +15,7 @@ use walkdir::WalkDir;
 const MAX_READ_BYTES: usize = 32 * 1024 * 1024; // Cap per-entry read at 32 MB
 const MAX_GGUF_STR_LEN: usize = 1024 * 1024; // Cap metadata string at 1 MB
 const MAX_GGUF_KV_COUNT: u64 = 4096;
+const SHA256_STREAM_CHUNK_BYTES: usize = 8 * 1024 * 1024; // 8 MB buffered streaming chunks
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ModelFormat {
@@ -33,13 +38,18 @@ pub struct ModelScanResult {
     pub dangerous_opcodes: Vec<String>,
     pub chat_template_ssti_matches: Vec<String>,
     pub chat_template_excerpt: Option<String>,
+    #[serde(default)]
+    pub provenance_status: Option<ProvenanceCheckOutcome>,
+    #[serde(default)]
+    pub weight_outliers: Vec<WeightOutlierReport>,
     pub is_malicious_or_suspicious: bool,
 }
 
-fn compute_streaming_sha256(path: &Path) -> std::io::Result<String> {
+/// Stream a file in bounded 8 MB chunks to compute SHA-256 without spiking RAM on multi-GB models.
+pub fn compute_streaming_sha256(path: &Path) -> std::io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
-    let mut buf = [0u8; 65536];
+    let mut buf = vec![0u8; SHA256_STREAM_CHUNK_BYTES];
     loop {
         let n = file.read(&mut buf)?;
         if n == 0 {
@@ -97,9 +107,10 @@ pub fn scan_model_directories(roots: &[PathBuf]) -> Vec<ModelScanResult> {
         })
         .collect();
 
+    let manifest = load_provenance_manifest(None);
     files
         .par_iter()
-        .filter_map(|p| inspect_model_file(p).ok())
+        .filter_map(|p| inspect_model_file_with_manifest(p, &manifest).ok())
         .collect()
 }
 
@@ -115,8 +126,37 @@ fn is_model_extension(path: &Path) -> bool {
 
 /// Inspect a single model artifact using pure-Rust byte/header parsing (zero execution).
 pub fn inspect_model_file(path: &Path) -> std::io::Result<ModelScanResult> {
+    let manifest = load_provenance_manifest(None);
+    inspect_model_file_with_manifest(path, &manifest)
+}
+
+/// Inspect a model artifact with an explicit provenance manifest (for deterministic testing).
+pub fn inspect_model_file_with_manifest(
+    path: &Path,
+    manifest: &[ProvenanceEntry],
+) -> std::io::Result<ModelScanResult> {
     let mut res = inspect_model_file_inner(path)?;
     res.sha256 = compute_streaming_sha256(path).ok();
+
+    if matches!(res.format, ModelFormat::Safetensors | ModelFormat::Gguf) {
+        if let Some(ref digest) = res.sha256 {
+            let outcome = verify_model_provenance(path, digest, manifest);
+            if matches!(outcome, ProvenanceCheckOutcome::HashMismatch { .. }) {
+                res.is_malicious_or_suspicious = true;
+            }
+            res.provenance_status = Some(outcome);
+        }
+    }
+
+    if res.format == ModelFormat::Safetensors {
+        if let Ok(weight_res) = inspect_safetensors_weights(path, res.sha256.clone()) {
+            if weight_res.flagged_anomalous {
+                res.is_malicious_or_suspicious = true;
+            }
+            res.weight_outliers = weight_res.inspected_tensors;
+        }
+    }
+
     Ok(res)
 }
 
@@ -158,11 +198,9 @@ fn inspect_model_file_inner(path: &Path) -> std::io::Result<ModelScanResult> {
             file_name,
             format: ModelFormat::Pickle,
             file_size_bytes,
-            sha256: None,
             dangerous_opcodes: dangerous,
-            chat_template_ssti_matches: Vec::new(),
-            chat_template_excerpt: None,
             is_malicious_or_suspicious: suspicious,
+            ..Default::default()
         });
     }
 
@@ -182,11 +220,7 @@ fn inspect_model_file_inner(path: &Path) -> std::io::Result<ModelScanResult> {
         file_name,
         format,
         file_size_bytes,
-        sha256: None,
-        dangerous_opcodes: Vec::new(),
-        chat_template_ssti_matches: Vec::new(),
-        chat_template_excerpt: None,
-        is_malicious_or_suspicious: false,
+        ..Default::default()
     })
 }
 
@@ -218,11 +252,9 @@ fn inspect_pytorch_zip(path: &Path, file_name: &str, file_size_bytes: u64) -> Mo
         file_name: file_name.to_string(),
         format: ModelFormat::PyTorchZip,
         file_size_bytes,
-        sha256: None,
         dangerous_opcodes: dangerous_all,
-        chat_template_ssti_matches: Vec::new(),
-        chat_template_excerpt: None,
         is_malicious_or_suspicious: suspicious,
+        ..Default::default()
     }
 }
 
@@ -281,11 +313,10 @@ fn inspect_gguf_reader<R: Read>(
         file_name: file_name.to_string(),
         format: ModelFormat::Gguf,
         file_size_bytes,
-        sha256: None,
-        dangerous_opcodes: Vec::new(),
         chat_template_ssti_matches: ssti_matches,
         chat_template_excerpt,
         is_malicious_or_suspicious: suspicious,
+        ..Default::default()
     }
 }
 

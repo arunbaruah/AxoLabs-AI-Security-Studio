@@ -72,3 +72,25 @@ rules:
       regex: "(?i)(__class__|__mro__|__subclasses__|__globals__|os\\.popen|cycler\\.__init__)"
     remediation:
       summary: "Do not load this GGUF file in Jinja-enabled inference servers; it contains SSTI payloads."
+
+  - id: AI-MOD-003
+    title: "Model Checkpoint Hash Mismatch — Possible Weight Tampering"
+    category: AI_AGENT
+    severity: CRITICAL
+    compliance: ["OWASP-ASI04", "MITRE-ATLAS-AML.T0010"]
+    target:
+      type: MODEL_PROVENANCE
+      extensions: [".safetensors", ".gguf"]
+    remediation:
+      summary: "Verify the checkpoint SHA-256 digest against the official publisher manifest, quarantine modified weights, and re-download from a trusted source."
+
+  - id: AI-MOD-004
+    title: "Anomalous Isolated Neuron Weight Spikes (Suspected Lazarus-Style Weight Backdoor)"
+    category: AI_AGENT
+    severity: HIGH
+    compliance: ["OWASP-ASI04", "OWASP-LLM03", "MITRE-ATLAS-AML.T0010"]
+    target:
+      type: SAFETENSORS_TENSORS
+      extensions: [".safetensors"]
+    remediation:
+      summary: "Quarantine this checkpoint and inspect the flagged final MLP projection neurons against a clean reference checkpoint before inference."

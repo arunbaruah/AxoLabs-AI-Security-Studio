@@ -13,6 +13,8 @@ import type {
   LicenseStatus,
   LlmProviderMode,
   MinReportSeverity,
+  ModelWeightDiffResult,
+  ModelWeightInspectionResult,
   OrgPolicyStatus,
   Phase1Telemetry,
   PreflightCheckResult,
@@ -72,6 +74,19 @@ export async function invokeCheckPreflightMcp(
   content: string
 ): Promise<PreflightCheckResult> {
   return invoke<PreflightCheckResult>("check_preflight_mcp", { fileName, content });
+}
+
+export async function invokeInspectModelWeights(
+  suspectPath: string
+): Promise<ModelWeightInspectionResult> {
+  return invoke<ModelWeightInspectionResult>("inspect_model_weights", { suspectPath });
+}
+
+export async function invokeDiffModelWeights(
+  cleanPath: string,
+  suspectPath: string
+): Promise<ModelWeightDiffResult> {
+  return invoke<ModelWeightDiffResult>("diff_model_weights", { cleanPath, suspectPath });
 }
 
 export async function invokeUpsertSuppression(

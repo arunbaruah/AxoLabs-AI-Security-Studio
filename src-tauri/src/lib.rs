@@ -6,6 +6,10 @@ use aegis_core::ai::llm_client::{
 };
 use aegis_core::ai::redactor::{FourStageRedactor, RedactionContext, TokenVault};
 use aegis_core::ai::sidecar::{LlamaSidecarManager, SidecarStatus};
+use aegis_core::collectors::weight_inspector::{
+    diff_model_weights as core_diff_model_weights, inspect_model_with_provenance,
+    ModelWeightDiffResult, ModelWeightInspectionResult,
+};
 use aegis_core::collectors::{run_phase1_collectors, Phase1Telemetry, ScanProgress};
 use aegis_core::db::{
     new_uuid_v7, AssetRecord, AttackPathRecord, DatabaseManager, DbStatus, FindingRecord,
@@ -301,6 +305,54 @@ fn check_preflight_mcp(
     content: String,
 ) -> Result<PreflightCheckResult, IpcError> {
     Ok(check_preflight_content(&file_name, &content)?)
+}
+
+#[tauri::command]
+async fn inspect_model_weights(suspect_path: String) -> Result<ModelWeightInspectionResult, IpcError> {
+    let trimmed = suspect_path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(IpcError {
+            code: "VALIDATION_ERROR".to_string(),
+            message: "Suspect .safetensors path cannot be empty".to_string(),
+        });
+    }
+    tokio::task::spawn_blocking(move || inspect_model_with_provenance(&PathBuf::from(&trimmed)))
+        .await
+        .map_err(|e| IpcError {
+            code: "TASK_JOIN_ERROR".to_string(),
+            message: e.to_string(),
+        })?
+        .map_err(|msg| IpcError {
+            code: "MODEL_INSPECT_ERROR".to_string(),
+            message: msg,
+        })
+}
+
+#[tauri::command]
+async fn diff_model_weights(
+    clean_path: String,
+    suspect_path: String,
+) -> Result<ModelWeightDiffResult, IpcError> {
+    let clean = clean_path.trim().to_string();
+    let suspect = suspect_path.trim().to_string();
+    if clean.is_empty() || suspect.is_empty() {
+        return Err(IpcError {
+            code: "VALIDATION_ERROR".to_string(),
+            message: "Both clean reference and suspect .safetensors paths are required".to_string(),
+        });
+    }
+    tokio::task::spawn_blocking(move || {
+        core_diff_model_weights(&PathBuf::from(&clean), &PathBuf::from(&suspect))
+    })
+    .await
+    .map_err(|e| IpcError {
+        code: "TASK_JOIN_ERROR".to_string(),
+        message: e.to_string(),
+    })?
+    .map_err(|msg| IpcError {
+        code: "MODEL_DIFF_ERROR".to_string(),
+        message: msg,
+    })
 }
 
 fn recalculate_scan_after_suppression(
@@ -774,6 +826,8 @@ pub fn run() {
             get_scan_details,
             get_scan_diff,
             check_preflight_mcp,
+            inspect_model_weights,
+            diff_model_weights,
             upsert_suppression,
             bulk_upsert_suppressions,
             delete_suppression,

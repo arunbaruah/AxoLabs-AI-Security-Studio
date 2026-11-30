@@ -16,3 +16,15 @@ attack_paths:
       - asset_capability: "OUTBOUND_NETWORK_WRITE"
       - missing_control: "HITL_APPROVAL_GATE"
     narrative: "The agent processes untrusted external content, reads private local data, and can transmit data externally without human-in-the-loop approval. A single indirect prompt injection can silently exfiltrate sensitive files."
+
+  - id: AP-003
+    title: "Sleeper Agent RCE Risk (Tampered/Anomalous Model Weights + Autonomous Shell/Tool Access)"
+    combined_severity: CRITICAL
+    requires_all:
+      - any_of_rules: ["AI-MOD-003", "AI-MOD-004"]
+      - any_of:
+          - rule_id: "AI-MCP-001"
+          - all_of:
+              - asset_capability: "SHELL_EXEC"
+              - missing_control: "HITL_APPROVAL_GATE"
+    narrative: "A tampered or weight-space backdoored local model co-exists with an agent holding autonomous shell or tool execution privileges without human-in-the-loop approval. An adversarial trigger phrase can activate dormant model behavior to execute arbitrary host commands."

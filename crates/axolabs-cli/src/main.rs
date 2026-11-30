@@ -1,4 +1,9 @@
 use aegis_core::ai::redactor::RedactionContext;
+use aegis_core::collectors::model_provenance::ProvenanceCheckOutcome;
+use aegis_core::collectors::weight_inspector::{
+    diff_model_weights, inspect_model_with_provenance, ModelWeightDiffResult,
+    ModelWeightInspectionResult,
+};
 use aegis_core::db::{DatabaseManager, FindingRecord};
 use aegis_core::engine::org_policy::{load_org_policy_from_path, OrgPolicy};
 use aegis_core::engine::{evaluate_and_persist_scan_with_policy, run_full_audit_pipeline};
@@ -43,6 +48,20 @@ enum Commands {
         #[command(subcommand)]
         action: LicenseAction,
     },
+    /// Inspect a local .safetensors checkpoint for Lazarus-style weight-space backdoors & hash provenance.
+    InspectModel {
+        suspect: PathBuf,
+        #[arg(long)]
+        reference: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = InspectFormat::Json)]
+        format: InspectFormat,
+    },
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, ValueEnum)]
+enum InspectFormat {
+    Json,
+    Html,
 }
 
 #[derive(Subcommand)]
@@ -328,7 +347,117 @@ async fn main() -> ExitCode {
             );
             ExitCode::from(exit_code as u8)
         }
+        Commands::InspectModel {
+            suspect,
+            reference,
+            format,
+        } => {
+            let status = get_current_license_status();
+            if let Err(err) = status.require_feature("cli") {
+                eprintln!("{err}");
+                return ExitCode::from(1);
+            }
+
+            if let Some(ref_path) = reference {
+                match diff_model_weights(&ref_path, &suspect) {
+                    Ok(diff) => {
+                        match format {
+                            InspectFormat::Json => {
+                                println!(
+                                    "{}",
+                                    serde_json::to_string_pretty(&diff).unwrap_or_default()
+                                );
+                            }
+                            InspectFormat::Html => {
+                                println!("{}", render_diff_html(&diff));
+                            }
+                        }
+                        if diff.suspicious_tampering_detected {
+                            ExitCode::from(2)
+                        } else {
+                            ExitCode::from(0)
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!("Model weight diff failed: {err}");
+                        ExitCode::from(1)
+                    }
+                }
+            } else {
+                match inspect_model_with_provenance(&suspect) {
+                    Ok(report) => {
+                        let hash_mismatch = matches!(
+                            report.provenance_status,
+                            Some(ProvenanceCheckOutcome::HashMismatch { .. })
+                        );
+                        match format {
+                            InspectFormat::Json => {
+                                println!(
+                                    "{}",
+                                    serde_json::to_string_pretty(&report).unwrap_or_default()
+                                );
+                            }
+                            InspectFormat::Html => {
+                                println!("{}", render_inspect_html(&report));
+                            }
+                        }
+                        if report.flagged_anomalous || hash_mismatch {
+                            ExitCode::from(2)
+                        } else {
+                            ExitCode::from(0)
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!("Model inspection failed: {err}");
+                        ExitCode::from(1)
+                    }
+                }
+            }
+        }
     }
+}
+
+fn escape_html_basic(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn render_inspect_html(r: &ModelWeightInspectionResult) -> String {
+    let json_pretty = serde_json::to_string_pretty(r).unwrap_or_default();
+    let verdict = if r.flagged_anomalous
+        || matches!(
+            r.provenance_status,
+            Some(ProvenanceCheckOutcome::HashMismatch { .. })
+        ) {
+        "FLAGGED ANOMALOUS / TAMPERING SUSPECTED"
+    } else {
+        "CLEAN"
+    };
+    format!(
+        "<!doctype html><html><head><meta charset='utf-8'><title>AxoLabs AI Security Studio — Model Inspection</title><style>body{{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;padding:24px}}pre{{background:#020617;padding:16px;border-radius:8px;overflow:auto}}</style></head><body><h1>AxoLabs AI Security Studio — Model Weight Inspection ({verdict})</h1><p>File: {} | Duration: {} ms</p><pre>{}</pre></body></html>",
+        escape_html_basic(&r.file_path),
+        r.scan_duration_ms,
+        escape_html_basic(&json_pretty)
+    )
+}
+
+fn render_diff_html(d: &ModelWeightDiffResult) -> String {
+    let json_pretty = serde_json::to_string_pretty(d).unwrap_or_default();
+    let verdict = if d.suspicious_tampering_detected {
+        "WEIGHT MODIFICATION DETECTED"
+    } else {
+        "IDENTICAL / NO ANOMALOUS DIFF"
+    };
+    format!(
+        "<!doctype html><html><head><meta charset='utf-8'><title>AxoLabs AI Security Studio — Model Weight Diff</title><style>body{{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;padding:24px}}pre{{background:#020617;padding:16px;border-radius:8px;overflow:auto}}</style></head><body><h1>AxoLabs AI Security Studio — Model Weight Diff ({verdict})</h1><p>Clean: {} | Suspect: {} | Modified Neurons: {} | Duration: {} ms</p><pre>{}</pre></body></html>",
+        escape_html_basic(&d.clean_path),
+        escape_html_basic(&d.suspect_path),
+        d.total_modified_neurons,
+        d.scan_duration_ms,
+        escape_html_basic(&json_pretty)
+    )
 }
 
 #[cfg(test)]

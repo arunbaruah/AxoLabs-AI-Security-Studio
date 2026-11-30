@@ -36,7 +36,7 @@ export function AttackPathGraph({ attackPaths, findings }: Props) {
             No Toxic Attack Paths Detected
           </p>
           <p className="text-xs text-slate-400">
-            Neither AP-001 (Exposed LLM + MCP Shell) nor AP-002 (Lethal Trifecta) triggered in this scan.
+            Neither AP-001 (Exposed LLM + MCP Shell), AP-002 (Lethal Trifecta), nor AP-003 (Sleeper Agent RCE) triggered in this scan.
           </p>
         </div>
       ) : (

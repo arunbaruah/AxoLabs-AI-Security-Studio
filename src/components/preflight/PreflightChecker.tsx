@@ -1,7 +1,16 @@
 import { useState } from "react";
-import { UploadCloud, ShieldCheck, ShieldAlert } from "lucide-react";
-import type { PreflightCheckResult } from "../../types/audit";
-import { invokeCheckPreflightMcp } from "../../hooks/useTauri";
+import { open } from "@tauri-apps/plugin-dialog";
+import { UploadCloud, ShieldCheck, ShieldAlert, Cpu, FolderOpen, GitCompare } from "lucide-react";
+import type {
+  ModelWeightDiffResult,
+  ModelWeightInspectionResult,
+  PreflightCheckResult,
+} from "../../types/audit";
+import {
+  invokeCheckPreflightMcp,
+  invokeDiffModelWeights,
+  invokeInspectModelWeights,
+} from "../../hooks/useTauri";
 import { severityBadgeClass } from "../../utils/auditMetrics";
 
 const SAMPLE_MCP = `{
@@ -19,6 +28,54 @@ export function PreflightChecker() {
   const [result, setResult] = useState<PreflightCheckResult | null>(null);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Lazarus Weight-Space Inspector (AI-MOD-003 & AI-MOD-004)
+  const [inspectMode, setInspectMode] = useState<"single" | "diff">("single");
+  const [suspectPath, setSuspectPath] = useState("");
+  const [cleanPath, setCleanPath] = useState("");
+  const [inspectingModel, setInspectingModel] = useState(false);
+  const [weightResult, setWeightResult] = useState<ModelWeightInspectionResult | null>(null);
+  const [diffResult, setDiffResult] = useState<ModelWeightDiffResult | null>(null);
+  const [modelError, setModelError] = useState<string | null>(null);
+
+  const pickSafetensorsFile = async (target: "suspect" | "clean") => {
+    try {
+      const selected = await open({
+        multiple: false,
+        title:
+          target === "clean"
+            ? "Select Clean Reference .safetensors Checkpoint"
+            : "Select .safetensors Checkpoint to Inspect",
+        filters: [{ name: "Safetensors Weights", extensions: ["safetensors"] }],
+      });
+      if (typeof selected === "string" && selected.trim()) {
+        if (target === "clean") setCleanPath(selected);
+        else setSuspectPath(selected);
+      }
+    } catch (err) {
+      setModelError(String(err));
+    }
+  };
+
+  const runLazarusInspection = async () => {
+    setModelError(null);
+    setWeightResult(null);
+    setDiffResult(null);
+    setInspectingModel(true);
+    try {
+      if (inspectMode === "single") {
+        const res = await invokeInspectModelWeights(suspectPath);
+        setWeightResult(res);
+      } else {
+        const res = await invokeDiffModelWeights(cleanPath, suspectPath);
+        setDiffResult(res);
+      }
+    } catch (err) {
+      setModelError(String(err));
+    } finally {
+      setInspectingModel(false);
+    }
+  };
 
   const runCheck = async (name: string, text: string) => {
     setError(null);
@@ -158,6 +215,248 @@ export function PreflightChecker() {
             </>
           )}
         </div>
+      </div>
+
+      {/* Model Weight Inspector (Lazarus Check: AI-MOD-003 & AI-MOD-004) */}
+      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Cpu className="w-5 h-5 text-violet-400" />
+            <div>
+              <h3 className="text-sm font-semibold text-slate-100">
+                Model Weight Inspector (Lazarus Check)
+              </h3>
+              <p className="text-xs text-slate-400">
+                Zero-execution <code>memmap2</code> tensor inspector for dormant-neuron weight spikes (AI-MOD-004) &amp; SHA-256 provenance verification (AI-MOD-003).
+              </p>
+            </div>
+          </div>
+          <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setInspectMode("single")}
+              className={`px-3 py-1 rounded-md cursor-pointer transition-colors ${
+                inspectMode === "single"
+                  ? "bg-violet-600 text-white font-medium"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              Reference-Free Scan
+            </button>
+            <button
+              type="button"
+              onClick={() => setInspectMode("diff")}
+              className={`inline-flex items-center gap-1 px-3 py-1 rounded-md cursor-pointer transition-colors ${
+                inspectMode === "diff"
+                  ? "bg-violet-600 text-white font-medium"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <GitCompare className="w-3.5 h-3.5" />
+              Clean vs. Suspect Diff
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {inspectMode === "diff" && (
+            <div className="space-y-1">
+              <label className="block text-[11px] text-slate-400">
+                Clean Reference Checkpoint (.safetensors)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  value={cleanPath}
+                  onChange={(e) => setCleanPath(e.target.value)}
+                  placeholder="C:\models\clean-base\model.safetensors"
+                  className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-slate-200"
+                />
+                <button
+                  type="button"
+                  onClick={() => void pickSafetensorsFile("clean")}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  Browse
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className={`space-y-1 ${inspectMode === "single" ? "md:col-span-2" : ""}`}>
+            <label className="block text-[11px] text-slate-400">
+              Suspect / Target Checkpoint (.safetensors)
+            </label>
+            <div className="flex gap-2">
+              <input
+                value={suspectPath}
+                onChange={(e) => setSuspectPath(e.target.value)}
+                placeholder="C:\models\suspect\model.safetensors"
+                className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-slate-200"
+              />
+              <button
+                type="button"
+                onClick={() => void pickSafetensorsFile("suspect")}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                Browse
+              </button>
+              <button
+                type="button"
+                disabled={
+                  inspectingModel ||
+                  !suspectPath.trim() ||
+                  (inspectMode === "diff" && !cleanPath.trim())
+                }
+                onClick={() => void runLazarusInspection()}
+                className="px-4 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+              >
+                {inspectingModel
+                  ? "Inspecting..."
+                  : inspectMode === "single"
+                  ? "Run Lazarus Scan"
+                  : "Compare Weights"}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {modelError && <p className="text-xs text-rose-400">{modelError}</p>}
+
+        {weightResult && (
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold">
+                {weightResult.flagged_anomalous ||
+                weightResult.provenance_status?.status === "HashMismatch" ? (
+                  <ShieldAlert className="w-4 h-4 text-rose-400" />
+                ) : (
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                )}
+                <span className="text-slate-100">
+                  {weightResult.flagged_anomalous
+                    ? "ANOMALOUS WEIGHT SPIKES DETECTED (AI-MOD-004)"
+                    : "Final MLP Weight Distribution Normal"}
+                </span>
+                {weightResult.final_layer_index !== null && (
+                  <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-slate-300">
+                    Layer {weightResult.final_layer_index}
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] font-mono text-slate-400">
+                {weightResult.scan_duration_ms} ms
+              </span>
+            </div>
+
+            {weightResult.sha256 && (
+              <div className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-2">
+                <span>SHA-256: {weightResult.sha256}</span>
+                {weightResult.provenance_status?.status === "VerifiedMatch" && (
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                    Verified Publisher Hash ({weightResult.provenance_status.model_id})
+                  </span>
+                )}
+                {weightResult.provenance_status?.status === "HashMismatch" && (
+                  <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                    AI-MOD-003 MISMATCH vs {weightResult.provenance_status.model_id}
+                  </span>
+                )}
+                {weightResult.provenance_status?.status === "Unregistered" && (
+                  <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                    Unregistered in Provenance Manifest
+                  </span>
+                )}
+              </div>
+            )}
+
+            {weightResult.inspected_tensors.length === 0 ? (
+              <p className="text-xs text-slate-400">
+                No final Transformer MLP projection tensors (`down_proj` / `gate_proj` / `up_proj`) found in this shard.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {weightResult.inspected_tensors.map((t) => (
+                  <div
+                    key={t.tensor_name}
+                    className={`rounded-lg border p-3 space-y-1 ${
+                      t.anomalous
+                        ? "border-rose-500/50 bg-rose-950/20"
+                        : "border-slate-800 bg-slate-900/60"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] text-slate-200 truncate">
+                        {t.tensor_name}
+                      </span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded border ${severityBadgeClass(
+                          t.anomalous ? t.recommended_severity : "LOW"
+                        )}`}
+                      >
+                        {t.anomalous ? t.recommended_severity : "CLEAN"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Neurons: <strong className="text-slate-200">{t.total_neurons}</strong> • Outliers (z &gt; 8):{" "}
+                      <strong className={t.outlier_neuron_count > 0 ? "text-rose-300" : "text-slate-200"}>
+                        {t.outlier_neuron_count}
+                      </strong>{" "}
+                      • Max |Z|: <strong className="text-slate-200">{t.max_robust_zscore.toFixed(2)}</strong>
+                    </p>
+                    {t.top_outlier_indices.length > 0 && (
+                      <p className="text-[11px] font-mono text-amber-300">
+                        Top Outlier Indices: [{t.top_outlier_indices.join(", ")}]
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {diffResult && (
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold">
+                {diffResult.suspicious_tampering_detected ? (
+                  <ShieldAlert className="w-4 h-4 text-rose-400" />
+                ) : (
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                )}
+                <span className="text-slate-100">
+                  {diffResult.suspicious_tampering_detected
+                    ? `${diffResult.total_modified_neurons} Modified Neuron(s) Pinpointed in Layer ${diffResult.final_layer_index ?? "?"}`
+                    : "Zero Anomalous Per-Neuron Deltas Across Final MLP Block"}
+                </span>
+              </div>
+              <span className="text-[11px] font-mono text-slate-400">
+                {diffResult.scan_duration_ms} ms
+              </span>
+            </div>
+            {diffResult.tensor_diffs.map((td) => (
+              <div
+                key={td.tensor_name}
+                className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 space-y-1"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[11px] text-slate-200">{td.tensor_name}</span>
+                  <span className="text-[11px] text-slate-400">
+                    Modified: {td.modified_neuron_count} / {td.total_neurons} • Max Delta L2:{" "}
+                    {td.max_delta_l2}
+                  </span>
+                </div>
+                {td.top_modified_indices.length > 0 && (
+                  <p className="text-[11px] font-mono text-rose-300">
+                    Edited Neuron Indices: [{td.top_modified_indices.join(", ")}]
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

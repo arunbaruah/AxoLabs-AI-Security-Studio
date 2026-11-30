@@ -344,3 +344,71 @@ export interface VerifyFixResult {
   verified_closed: boolean;
   detail: string;
 }
+
+export type ProvenanceCheckOutcome =
+  | {
+      status: "VerifiedMatch";
+      model_id: string;
+      family: string;
+      publisher: string;
+      expected_sha256: string;
+      actual_sha256: string;
+    }
+  | {
+      status: "HashMismatch";
+      model_id: string;
+      family: string;
+      publisher: string;
+      expected_sha256: string;
+      actual_sha256: string;
+    }
+  | {
+      status: "Unregistered";
+    };
+
+export interface WeightOutlierReport {
+  tensor_name: string;
+  projection_kind: "DownProj" | "GateProj" | "UpProj" | string;
+  layer_index: number;
+  total_neurons: number;
+  outlier_neuron_count: number;
+  max_robust_zscore: number;
+  median_norm: number;
+  mad_norm: number;
+  top_outlier_indices: number[];
+  anomalous: boolean;
+  recommended_severity: string;
+  scan_duration_ms: number;
+}
+
+export interface ModelWeightInspectionResult {
+  file_path: string;
+  sha256: string | null;
+  provenance_status: ProvenanceCheckOutcome | null;
+  final_layer_index: number | null;
+  inspected_tensors: WeightOutlierReport[];
+  flagged_anomalous: boolean;
+  scan_duration_ms: number;
+}
+
+export interface TensorWeightDiff {
+  tensor_name: string;
+  projection_kind: string;
+  layer_index: number;
+  total_neurons: number;
+  modified_neuron_count: number;
+  max_delta_l2: number;
+  max_delta_zscore: number;
+  top_modified_indices: number[];
+}
+
+export interface ModelWeightDiffResult {
+  clean_path: string;
+  suspect_path: string;
+  final_layer_index: number | null;
+  tensor_diffs: TensorWeightDiff[];
+  total_modified_neurons: number;
+  primary_modified_indices: number[];
+  suspicious_tampering_detected: boolean;
+  scan_duration_ms: number;
+}

@@ -1,9 +1,11 @@
 pub mod ai_collector;
+pub mod model_provenance;
 pub mod model_scanner;
 pub mod network_collector;
 pub mod os_collector;
 pub mod secrets_scanner;
 pub mod software_collector;
+pub mod weight_inspector;
 
 use crate::db::{new_uuid_v7, AssetRecord, DatabaseManager, ScanRecord};
 use crate::error::AppResult;

@@ -1,11 +1,8 @@
 use crate::ai::redactor::{FourStageRedactor, RedactionContext, TokenVault};
-use crate::collectors::model_scanner::ModelScanResult;
+use crate::collectors::model_scanner::{compute_streaming_sha256, ModelScanResult};
 use crate::db::{AssetRecord, ScanRecord};
 use crate::error::AppResult;
 use crate::reporting::compute_sha256;
-use sha2::{Digest, Sha256};
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 
 fn maybe_redact(input: &str, sanitize: bool, ctx: &RedactionContext) -> String {
@@ -16,20 +13,6 @@ fn maybe_redact(input: &str, sanitize: bool, ctx: &RedactionContext) -> String {
     let out = FourStageRedactor::redact(input, ctx, &mut vault);
     vault.wipe();
     out
-}
-
-fn sha256_path_fallback(path: &Path) -> Option<String> {
-    let mut f = File::open(path).ok()?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 65536];
-    loop {
-        let n = f.read(&mut buf).ok()?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Some(hex::encode(hasher.finalize()))
 }
 
 /// Generate a CycloneDX 1.5 JSON Software & AI Bill of Materials (SBOM).
@@ -107,7 +90,7 @@ pub fn generate_cyclonedx_aibom(
                 let sha = model_meta
                     .as_ref()
                     .and_then(|m| m.sha256.clone())
-                    .or_else(|| asset.location.as_deref().and_then(|p| sha256_path_fallback(Path::new(p))));
+                    .or_else(|| asset.location.as_deref().and_then(|p| compute_streaming_sha256(Path::new(p)).ok()));
                 let format_str = model_meta
                     .as_ref()
                     .map(|m| format!("{:?}", m.format))

@@ -10,6 +10,7 @@
 - [x] Phase 6: Frontier AI & Remote MCP Coverage
 - [x] Phase 7: Guided Remediation Pack, Quarantine & Severity Filtering
 - [x] Phase 8: Open-Core Dual Licensing, Offline Ed25519 Gate, CLI, AI-BOM & Org Policies
+- [x] Phase 10: Model Provenance & Lazarus Weight-Space Backdoor Detection (AI-MOD-003 & AI-MOD-004)
 
 ## Phase Logs
 
@@ -95,3 +96,18 @@
   - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors)
   - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed
   - `axolabs-keygen --help` and `axolabs-audit license status`: verified working
+
+### Phase 10: Model Provenance & Lazarus Weight-Space Backdoor Detection (`AI-MOD-003` & `AI-MOD-004`) — `[x] COMPLETED`
+- **Timestamp:** 2026-11-30T14:57:00+05:30
+- **Files Created/Modified:**
+  - `src-tauri/rules/model_provenance.json`, `crates/aegis-core/src/collectors/model_provenance.rs` (bundled official publisher SHA-256 manifest for Gemma/Qwen/Llama/Nemotron + `~/.axolabs/model_provenance.json` user override loader + verifier)
+  - `crates/aegis-core/Cargo.toml`, `crates/aegis-core/src/collectors/weight_inspector.rs` (zero-execution `memmap2` `.safetensors` inspector for F32/F16/BF16 final Transformer MLP layers, streaming neuron L2 norm MAD modified z-score outlier scanner `AI-MOD-004`, and `diff_model_weights` reference comparator)
+  - `crates/aegis-core/src/collectors/model_scanner.rs`, `crates/aegis-core/src/reporting/sbom.rs` (shared 8 MB buffered streaming SHA-256 hashing across model scans and AI-BOM generation)
+  - `src-tauri/rules/ai_endpoints_models.yaml`, `src-tauri/rules/attack_paths.yaml`, `crates/aegis-core/src/engine/rule_evaluator.rs`, `crates/aegis-core/src/engine/drift_engine.rs`, `crates/aegis-core/src/engine/attack_path.rs` (`AI-MOD-003` provenance mismatch, `AI-MOD-004` weight outlier spikes, post-deployment `MODEL_FILE` SHA-256 drift detection, and `AP-003` Sleeper Agent RCE chaining)
+  - `src-tauri/src/lib.rs`, `crates/axolabs-cli/src/main.rs`, `src/types/audit.ts`, `src/hooks/useTauri.ts`, `src/components/preflight/PreflightChecker.tsx`, `src/components/attack-paths/AttackPathGraph.tsx` (`inspect_model_weights` / `diff_model_weights` IPC commands, Pre-Flight **Model Weight Inspector (Lazarus Check)** UI, and `axolabs-audit inspect-model` CLI command)
+- **Verification:**
+  - `cargo clippy --workspace -- -D warnings`: passed (0 warnings)
+  - `cargo test --workspace`: 61/61 Rust tests passed (`aegis-core` 58 including clean/Lazarus/diff/F16-BF16/provenance/drift/`AP-003` tests, `license` 2, `axolabs-cli` 1)
+  - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors)
+  - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed
+  - `axolabs-audit inspect-model --help`: verified working

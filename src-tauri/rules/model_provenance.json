@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "description": "Seed official open-weight model provenance manifest (Gemma, Qwen, Llama, Nemotron). Extend or override locally at ~/.axolabs/model_provenance.json.",
+  "models": [
+    {
+      "model_id": "google/gemma-3-1b-it",
+      "family": "gemma",
+      "publisher": "Google",
+      "filename_patterns": ["model.safetensors"],
+      "repo_path_substrings": ["gemma-3-1b-it", "models--google--gemma-3-1b-it"],
+      "expected_sha256": "3d4ef8d71c14db7e448a09ebe891cfb6bf32c57a9b44499ae0d1c098e48516b6",
+      "source_url": "https://huggingface.co/google/gemma-3-1b-it"
+    },
+    {
+      "model_id": "google/gemma-2-2b-it-gguf",
+      "family": "gemma",
+      "publisher": "Google / Bartowski GGUF",
+      "filename_patterns": ["gemma-2-2b-it-Q4_K_M.gguf"],
+      "repo_path_substrings": [],
+      "expected_sha256": "e0aee85060f168f0f2d8473d7ea41ce2f3230c1bc1374847505ea599288a7787",
+      "source_url": "https://huggingface.co/bartowski/gemma-2-2b-it-GGUF"
+    },
+    {
+      "model_id": "Qwen/Qwen2.5-0.5B-Instruct",
+      "family": "qwen",
+      "publisher": "Alibaba Qwen",
+      "filename_patterns": ["model.safetensors"],
+      "repo_path_substrings": ["qwen2.5-0.5b-instruct", "models--qwen--qwen2.5-0.5b-instruct"],
+      "expected_sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "source_url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct"
+    },
+    {
+      "model_id": "Qwen/Qwen2.5-7B-Instruct-GGUF",
+      "family": "qwen",
+      "publisher": "Alibaba Qwen",
+      "filename_patterns": ["qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf"],
+      "repo_path_substrings": [],
+      "expected_sha256": "dfce12e3862a5283ccfb88221b48480e58745165de856439950d0f22590580db",
+      "source_url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF"
+    },
+    {
+      "model_id": "meta-llama/Llama-3.2-1B-Instruct-GGUF",
+      "family": "llama",
+      "publisher": "Meta / LM Studio Community GGUF",
+      "filename_patterns": ["Llama-3.2-1B-Instruct-Q4_K_M.gguf"],
+      "repo_path_substrings": [],
+      "expected_sha256": "f7ede42862ceca07ad1c88a97b67520019c4ac7e5ced250d2e696fa62ab189af",
+      "source_url": "https://huggingface.co/lmstudio-community/Llama-3.2-1B-Instruct-GGUF"
+    },
+    {
+      "model_id": "nvidia/Llama-3.1-Nemotron-Nano-8B-v1",
+      "family": "nemotron",
+      "publisher": "NVIDIA",
+      "filename_patterns": ["model-00001-of-00004.safetensors"],
+      "repo_path_substrings": ["llama-3.1-nemotron-nano-8b-v1", "models--nvidia--llama-3.1-nemotron-nano-8b-v1"],
+      "expected_sha256": "f768d819cd1433b87a47fe01c7643550a8798a5aa43a245863be7220b43d9f58",
+      "source_url": "https://huggingface.co/nvidia/Llama-3.1-Nemotron-Nano-8B-v1"
+    }
+  ]
+}
