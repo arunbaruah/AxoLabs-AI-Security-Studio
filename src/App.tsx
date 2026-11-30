@@ -92,13 +92,10 @@ export function App() {
       ]);
       setScans(history);
       setSuppressions(sups);
-      if (history.length > 0) {
-        await loadScanDetails(history[0].scan_id);
-      }
     } catch {
       // Browser preview mode without Tauri runtime
     }
-  }, [loadScanDetails]);
+  }, []);
 
   useEffect(() => {
     invokeHealthCheck()
@@ -221,9 +218,16 @@ export function App() {
           {scans.length > 0 && (
             <select
               value={activeScan?.scan_id ?? ""}
-              onChange={(e) => void loadScanDetails(e.target.value)}
+              onChange={(e) => {
+                if (e.target.value) {
+                  void loadScanDetails(e.target.value);
+                }
+              }}
               className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200"
             >
+              <option value="" disabled>
+                Load saved scan ({scans.length} available)...
+              </option>
               {scans.map((s) => (
                 <option key={s.scan_id} value={s.scan_id}>
                   Scan {new Date(s.started_at * 1000).toLocaleString()} (Score:{" "}

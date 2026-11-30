@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { Stronghold } from "@tauri-apps/plugin-stronghold";
+import type { Stronghold } from "@tauri-apps/plugin-stronghold";
 import type {
   AssetRecord,
   ByokProvider,
@@ -163,7 +163,10 @@ export class StrongholdKeyVault {
   private readonly clientName = "aegisai-byok-client";
 
   async open(passphrase: string): Promise<void> {
-    const vaultPath = await invokeGetVaultSaltInfo();
+    const [{ Stronghold }, vaultPath] = await Promise.all([
+      import("@tauri-apps/plugin-stronghold"),
+      invokeGetVaultSaltInfo(),
+    ]);
     this.stronghold = await Stronghold.load(vaultPath, passphrase);
   }
 
