@@ -3,6 +3,7 @@ import { Cpu, KeyRound, Shield, Play, Square } from "lucide-react";
 import type { ByokProvider, SidecarStatus } from "../../types/audit";
 import {
   StrongholdKeyVault,
+  invokeEnsureVaultReady,
   invokeGetSidecarStatus,
   invokeRedactPreview,
   invokeStartLocalSidecar,
@@ -31,6 +32,7 @@ export function SettingsView() {
   const [redactOut, setRedactOut] = useState("");
 
   useEffect(() => {
+    invokeEnsureVaultReady().catch(() => {});
     invokeGetSidecarStatus()
       .then(setSidecar)
       .catch(() => {});

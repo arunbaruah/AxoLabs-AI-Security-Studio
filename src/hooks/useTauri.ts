@@ -30,6 +30,10 @@ export async function invokeGetDbStatus(): Promise<DbStatus> {
   return invoke<DbStatus>("get_db_status");
 }
 
+export async function invokeEnsureVaultReady(): Promise<void> {
+  return invoke<void>("ensure_vault_ready");
+}
+
 export async function invokeGetVaultSaltInfo(): Promise<string> {
   return invoke<string>("get_vault_salt_info");
 }

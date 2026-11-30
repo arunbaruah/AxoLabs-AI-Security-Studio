@@ -129,20 +129,9 @@ impl LlamaSidecarManager {
         self.binary_path = Some(binary_path);
         self.model_path = Some(model_path);
 
-        // Wait briefly for /health readiness
-        if let Ok(client) = reqwest::Client::builder()
-            .timeout(Duration::from_millis(500))
-            .build()
-        {
-            let health_url = format!("http://127.0.0.1:{port}/health");
-            for _ in 0..10 {
-                if let Ok(resp) = client.get(&health_url).send().await {
-                    if resp.status().is_success() {
-                        break;
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
+        // Wait briefly for /health readiness with strict 500ms connect + read timeout
+        if check_local_health_with_retries(port, 10).await {
+            return Ok(self.status());
         }
 
         Ok(self.status())
@@ -155,6 +144,29 @@ impl LlamaSidecarManager {
         }
         self.port = None;
     }
+}
+
+/// Probe loopback `llama-server /health` with strict 500ms connect + total request timeout.
+pub async fn check_local_health(port: u16) -> bool {
+    let Ok(client) = reqwest::Client::builder()
+        .connect_timeout(Duration::from_millis(500))
+        .timeout(Duration::from_millis(500))
+        .build()
+    else {
+        return false;
+    };
+    let health_url = format!("http://127.0.0.1:{port}/health");
+    matches!(client.get(&health_url).send().await, Ok(resp) if resp.status().is_success())
+}
+
+async fn check_local_health_with_retries(port: u16, attempts: usize) -> bool {
+    for _ in 0..attempts {
+        if check_local_health(port).await {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    false
 }
 
 impl Drop for LlamaSidecarManager {
@@ -191,5 +203,14 @@ mod tests {
         let host_idx = args.iter().position(|a| a == "--host").expect("--host");
         assert_eq!(args[host_idx + 1], "127.0.0.1");
         assert!(!args.contains(&"0.0.0.0".to_string()));
+    }
+
+    #[tokio::test]
+    async fn test_local_health_check_fails_fast_within_timeout() {
+        let port = allocate_loopback_port().expect("free port");
+        let start = std::time::Instant::now();
+        let ok = check_local_health(port).await;
+        assert!(!ok);
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 }

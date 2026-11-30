@@ -12,13 +12,17 @@ use aegis_core::db::{
     ScanRecord, SuppressionRecord,
 };
 use aegis_core::engine::drift_engine::{compute_scan_diff, DriftDiff};
-use aegis_core::engine::rule_evaluator::{check_preflight_content, PreflightCheckResult};
+use aegis_core::engine::rule_evaluator::{
+    check_preflight_content, load_rules, PreflightCheckResult, RuleDefinition,
+};
 use aegis_core::engine::{evaluate_and_persist_scan, run_full_audit_pipeline, FullAuditResult};
 use aegis_core::error::AppError;
 use aegis_core::reporting::{export_scan_report, ExportedReport, ReportFormat};
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 #[derive(Debug, Serialize)]
@@ -40,6 +44,8 @@ pub struct AppState {
     pub db: Mutex<DatabaseManager>,
     pub sidecar: tokio::sync::Mutex<LlamaSidecarManager>,
     pub data_dir: PathBuf,
+    pub vault_initialized: AtomicBool,
+    pub preloaded_rules: Arc<Mutex<Option<Vec<RuleDefinition>>>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -80,11 +86,16 @@ fn current_redaction_context() -> RedactionContext {
 
 #[tauri::command]
 fn health_check(state: State<'_, AppState>) -> Result<HealthCheckResponse, IpcError> {
+    let t0 = Instant::now();
     let db = state.db.lock().map_err(|_| IpcError {
         code: "LOCK_POISONED".to_string(),
         message: "Database lock poisoned".to_string(),
     })?;
     let db_status = db.status()?;
+    eprintln!(
+        "[startup-timing] ipc health_check completed in {:.2}ms",
+        t0.elapsed().as_secs_f64() * 1000.0
+    );
 
     Ok(HealthCheckResponse {
         status: "ok".to_string(),
@@ -104,8 +115,34 @@ fn get_db_status(state: State<'_, AppState>) -> Result<DbStatus, IpcError> {
     Ok(db.status()?)
 }
 
+fn ensure_stronghold_plugin(app: &AppHandle, state: &AppState) -> Result<(), IpcError> {
+    if !state.vault_initialized.swap(true, Ordering::AcqRel) {
+        let t0 = Instant::now();
+        let salt_path = state.data_dir.join("stronghold_salt.txt");
+        if let Err(err) = app.plugin(tauri_plugin_stronghold::Builder::with_argon2(&salt_path).build())
+        {
+            state.vault_initialized.store(false, Ordering::Release);
+            return Err(IpcError {
+                code: "VAULT_INIT_ERROR".to_string(),
+                message: err.to_string(),
+            });
+        }
+        eprintln!(
+            "[startup-timing] lazy Stronghold plugin initialized in {:.2}ms",
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    Ok(())
+}
+
 #[tauri::command]
-fn get_vault_salt_info(state: State<'_, AppState>) -> Result<String, IpcError> {
+fn ensure_vault_ready(app: AppHandle, state: State<'_, AppState>) -> Result<(), IpcError> {
+    ensure_stronghold_plugin(&app, &state)
+}
+
+#[tauri::command]
+fn get_vault_salt_info(app: AppHandle, state: State<'_, AppState>) -> Result<String, IpcError> {
+    ensure_stronghold_plugin(&app, &state)?;
     let vault_path = state.data_dir.join("stronghold.snapshot");
     Ok(vault_path.to_string_lossy().into_owned())
 }
@@ -186,11 +223,18 @@ async fn start_full_audit(
 
 #[tauri::command]
 fn get_scan_history(state: State<'_, AppState>) -> Result<Vec<ScanRecord>, IpcError> {
+    let t0 = Instant::now();
     let db = state.db.lock().map_err(|_| IpcError {
         code: "LOCK_POISONED".to_string(),
         message: "Database lock poisoned".to_string(),
     })?;
-    Ok(db.list_scans()?)
+    let scans = db.list_scans()?;
+    eprintln!(
+        "[startup-timing] ipc get_scan_history ({} scans) completed in {:.2}ms",
+        scans.len(),
+        t0.elapsed().as_secs_f64() * 1000.0
+    );
+    Ok(scans)
 }
 
 #[tauri::command]
@@ -198,6 +242,7 @@ fn get_scan_details(
     state: State<'_, AppState>,
     scan_id: String,
 ) -> Result<ScanDetailsResponse, IpcError> {
+    let t0 = Instant::now();
     let db = state.db.lock().map_err(|_| IpcError {
         code: "LOCK_POISONED".to_string(),
         message: "Database lock poisoned".to_string(),
@@ -213,6 +258,12 @@ fn get_scan_details(
     let assets = db.list_assets_for_scan(&scan_id)?;
     let findings = db.list_findings_for_scan(&scan_id)?;
     let attack_paths = db.list_attack_paths_for_scan(&scan_id)?;
+    eprintln!(
+        "[startup-timing] ipc get_scan_details ({} assets, {} findings) completed in {:.2}ms",
+        assets.len(),
+        findings.len(),
+        t0.elapsed().as_secs_f64() * 1000.0
+    );
     Ok(ScanDetailsResponse {
         scan,
         assets,
@@ -430,6 +481,7 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            let setup_start = Instant::now();
             // Only initialize the auto-updater when `plugins.updater` (pubkey + endpoints)
             // is configured in tauri.conf.json; air-gapped / dev runs skip it cleanly.
             if app.config().plugins.0.contains_key("updater") {
@@ -443,24 +495,47 @@ pub fn run() {
                 .unwrap_or_else(|_| std::env::temp_dir().join("axolabs-security-studio"));
             std::fs::create_dir_all(&data_dir)?;
 
-            let salt_path = data_dir.join("stronghold_salt.txt");
-            app.handle().plugin(
-                tauri_plugin_stronghold::Builder::with_argon2(&salt_path).build(),
-            )?;
-
-            let db = DatabaseManager::open_in_dir(&data_dir)
+            // Fast DB handle open (schemas/WAL only); defer threat-intel seeding and YAML rule
+            // pre-loading to a background thread so `setup()` returns in single-digit milliseconds.
+            // Stronghold Argon2 vault is lazy-loaded only when AI & Vault / BYOK is accessed.
+            let db = DatabaseManager::open_in_dir_fast(&data_dir)
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+            let preloaded_rules = Arc::new(Mutex::new(None));
 
             app.manage(AppState {
                 db: Mutex::new(db),
                 sidecar: tokio::sync::Mutex::new(LlamaSidecarManager::new()),
-                data_dir,
+                data_dir: data_dir.clone(),
+                vault_initialized: AtomicBool::new(false),
+                preloaded_rules: Arc::clone(&preloaded_rules),
             });
+
+            tauri::async_runtime::spawn_blocking(move || {
+                let bg_start = Instant::now();
+                if let Err(err) = DatabaseManager::seed_threat_intel_in_dir(&data_dir) {
+                    eprintln!("[startup-timing] background threat_intel seed warning: {err}");
+                }
+                if let Ok(rules) = load_rules(None) {
+                    if let Ok(mut guard) = preloaded_rules.lock() {
+                        *guard = Some(rules);
+                    }
+                }
+                eprintln!(
+                    "[startup-timing] background seed + rules preload completed in {:.2}ms",
+                    bg_start.elapsed().as_secs_f64() * 1000.0
+                );
+            });
+
+            eprintln!(
+                "[startup-timing] Tauri setup() finished in {:.2}ms",
+                setup_start.elapsed().as_secs_f64() * 1000.0
+            );
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             health_check,
             get_db_status,
+            ensure_vault_ready,
             get_vault_salt_info,
             collect_core_telemetry,
             start_full_audit,

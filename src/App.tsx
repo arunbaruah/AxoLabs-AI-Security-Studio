@@ -85,6 +85,7 @@ export function App() {
   }, []);
 
   const refreshHistory = useCallback(async () => {
+    const t0 = performance.now();
     try {
       const [history, sups] = await Promise.all([
         invokeGetScanHistory(),
@@ -92,14 +93,30 @@ export function App() {
       ]);
       setScans(history);
       setSuppressions(sups);
+      console.info(
+        `[startup-timing] React background history loaded (${history.length} scans) in ${(
+          performance.now() - t0
+        ).toFixed(1)}ms`
+      );
     } catch {
       // Browser preview mode without Tauri runtime
     }
   }, []);
 
   useEffect(() => {
-    invokeHealthCheck()
-      .then(setHealth)
+    const mountT0 = performance.now();
+    console.info("[startup-timing] React App mounted Dashboard shell immediately");
+
+    // Non-blocking background initialization: UI shell is already interactive.
+    void invokeHealthCheck()
+      .then((res) => {
+        setHealth(res);
+        console.info(
+          `[startup-timing] React background health_check resolved in ${(
+            performance.now() - mountT0
+          ).toFixed(1)}ms`
+        );
+      })
       .catch(() => {});
     void refreshHistory();
 

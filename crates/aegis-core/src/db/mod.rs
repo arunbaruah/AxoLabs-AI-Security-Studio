@@ -195,8 +195,15 @@ pub struct DatabaseManager {
 }
 
 impl DatabaseManager {
-    /// Open or create both SQLite databases in `data_dir` and run schema migrations.
+    /// Open or create both SQLite databases in `data_dir` and run schema migrations + seeding.
     pub fn open_in_dir(data_dir: &Path) -> AppResult<Self> {
+        let db = Self::open_in_dir_fast(data_dir)?;
+        seed_baseline_threat_intel(&db.threat_conn)?;
+        Ok(db)
+    }
+
+    /// Open both SQLite databases and run fast schema migrations without blocking on seed work.
+    pub fn open_in_dir_fast(data_dir: &Path) -> AppResult<Self> {
         std::fs::create_dir_all(data_dir)?;
         let audit_path = data_dir.join("audit_state.db");
         let threat_path = data_dir.join("threat_intel.db");
@@ -208,7 +215,6 @@ impl DatabaseManager {
         let threat_conn = Connection::open(&threat_path)?;
         configure_connection(&threat_conn)?;
         migrate_threat_intel_db(&threat_conn)?;
-        seed_baseline_threat_intel(&threat_conn)?;
 
         Ok(Self {
             audit_conn,
@@ -216,6 +222,16 @@ impl DatabaseManager {
             audit_path,
             threat_path,
         })
+    }
+
+    /// Idempotently seed `threat_intel.db` from a background thread after UI startup.
+    pub fn seed_threat_intel_in_dir(data_dir: &Path) -> AppResult<()> {
+        let threat_path = data_dir.join("threat_intel.db");
+        let threat_conn = Connection::open(&threat_path)?;
+        configure_connection(&threat_conn)?;
+        migrate_threat_intel_db(&threat_conn)?;
+        seed_baseline_threat_intel(&threat_conn)?;
+        Ok(())
     }
 
     /// Open in-memory databases for isolated testing.
@@ -899,5 +915,15 @@ mod tests {
         let db2 = DatabaseManager::open_in_dir(dir.path()).expect("second open");
         let status = db2.status().expect("status");
         assert_eq!(status.cve_record_count, 16);
+    }
+
+    #[test]
+    fn test_open_in_dir_fast_defers_seeding_to_background() {
+        let dir = TempDir::new().expect("tempdir");
+        let db = DatabaseManager::open_in_dir_fast(dir.path()).expect("fast open");
+        assert_eq!(db.status().expect("status").cve_record_count, 0);
+
+        DatabaseManager::seed_threat_intel_in_dir(dir.path()).expect("background seed");
+        assert_eq!(db.status().expect("status after seed").cve_record_count, 16);
     }
 }
