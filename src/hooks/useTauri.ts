@@ -205,6 +205,39 @@ export async function invokeExportReport(
   });
 }
 
+export async function invokeExportPreflightReport(
+  result: PreflightCheckResult,
+  format: "html" | "json",
+  forPdf = false
+): Promise<ExportedReport> {
+  return invoke<ExportedReport>("export_preflight_report", {
+    result,
+    format,
+    forPdf,
+  });
+}
+
+export async function invokeExportLazarusReport(
+  input:
+    | ({ mode: "single" } & ModelWeightInspectionResult)
+    | ({ mode: "diff" } & ModelWeightDiffResult),
+  format: "html" | "json",
+  forPdf = false
+): Promise<ExportedReport> {
+  return invoke<ExportedReport>("export_lazarus_report", {
+    input,
+    format,
+    forPdf,
+  });
+}
+
+export async function invokeSaveExportedReportFile(
+  filePath: string,
+  content: string
+): Promise<string> {
+  return invoke<string>("save_exported_report_file", { filePath, content });
+}
+
 export async function invokeOpenBrowserExtensionSettings(
   browser: string,
   extensionId: string

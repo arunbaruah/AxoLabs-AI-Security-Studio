@@ -74,6 +74,12 @@ pub struct PreflightCheckResult {
     pub risk_level: String,
     pub findings: Vec<FindingRecord>,
     pub mcp_servers: Vec<McpServerConfig>,
+    #[serde(default)]
+    pub files_scanned: usize,
+    #[serde(default)]
+    pub detected_frameworks: Vec<String>,
+    #[serde(default)]
+    pub scanned_at: i64,
 }
 
 /// Load embedded YAML rulesets with optional user override files from `override_dir`.
@@ -971,6 +977,37 @@ fn evaluate_preflight_file_with_rules(
     Ok(())
 }
 
+fn detect_frameworks_from_content(file_name: &str, content: &str, out: &mut Vec<String>) {
+    let lower_fn = file_name.to_ascii_lowercase();
+    let lower_c = content.to_ascii_lowercase();
+    let mut add = |label: &str| {
+        if !out.iter().any(|x| x == label) {
+            out.push(label.to_string());
+        }
+    };
+    if lower_fn.contains("mcp") || lower_c.contains("\"mcpservers\"") {
+        add("Model Context Protocol (MCP)");
+    }
+    if lower_fn.contains("claude_desktop_config") {
+        add("Claude Desktop");
+    }
+    if lower_fn.ends_with("skill.md") {
+        add("Agent Skill Definition");
+    }
+    if lower_fn.contains("langgraph") || lower_c.contains("langgraph") {
+        add("LangGraph");
+    }
+    if lower_fn.contains("crew") || lower_c.contains("crewai") {
+        add("CrewAI");
+    }
+    if lower_fn.contains("autogen") || lower_c.contains("autogen") {
+        add("AutoGen");
+    }
+    if lower_fn.contains("agent") {
+        add("Agent Config");
+    }
+}
+
 /// Pre-flight policy checker for dropped `mcp.json` or `SKILL.md` files before deployment.
 pub fn check_preflight_content(file_name: &str, content: &str) -> AppResult<PreflightCheckResult> {
     let rules = load_rules(None)?;
@@ -979,6 +1016,8 @@ pub fn check_preflight_content(file_name: &str, content: &str) -> AppResult<Pref
 
     let mut findings = Vec::new();
     let mut mcp_servers = Vec::new();
+    let mut detected_frameworks = Vec::new();
+    detect_frameworks_from_content(file_name, content, &mut detected_frameworks);
     evaluate_preflight_file_with_rules(
         file_name,
         content,
@@ -995,6 +1034,9 @@ pub fn check_preflight_content(file_name: &str, content: &str) -> AppResult<Pref
         risk_level,
         findings,
         mcp_servers,
+        files_scanned: 1,
+        detected_frameworks,
+        scanned_at: chrono::Utc::now().timestamp(),
     })
 }
 
@@ -1013,6 +1055,7 @@ pub fn scan_agentic_project_folder(folder_path: &Path) -> AppResult<PreflightChe
 
     let mut findings = Vec::new();
     let mut mcp_servers = Vec::new();
+    let mut detected_frameworks = Vec::new();
     let mut scanned_files = 0usize;
 
     for entry in walkdir::WalkDir::new(folder_path)
@@ -1058,6 +1101,7 @@ pub fn scan_agentic_project_folder(folder_path: &Path) -> AppResult<PreflightChe
             .unwrap_or(path)
             .to_string_lossy()
             .into_owned();
+        detect_frameworks_from_content(&rel, &content, &mut detected_frameworks);
         evaluate_preflight_file_with_rules(
             &rel,
             &content,
@@ -1084,6 +1128,9 @@ pub fn scan_agentic_project_folder(folder_path: &Path) -> AppResult<PreflightChe
         risk_level,
         findings,
         mcp_servers,
+        files_scanned: scanned_files,
+        detected_frameworks,
+        scanned_at: chrono::Utc::now().timestamp(),
     })
 }
 

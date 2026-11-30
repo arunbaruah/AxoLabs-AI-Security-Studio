@@ -137,3 +137,15 @@
   - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors)
   - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed
   - `cargo run --bin axolabs-audit -- --help`: verified clean execution against `axolabs-core`
+
+### Pre-Flight & Lazarus Standalone Report Export — `[x] COMPLETED`
+- **Timestamp:** 2026-11-30T16:15:00+05:30
+- **Files Created/Modified:**
+  - `crates/axolabs-core/src/reporting/preflight_lazarus.rs`, `crates/axolabs-core/src/reporting/mod.rs`, `crates/axolabs-core/src/reporting/pdf_html.rs` (print-ready `@media print` HTML & structured JSON generators with mandatory 4-stage redaction, `SAFE / CAUTION / DANGEROUS` and `CLEAN / SUSPECTED BACKDOOR` verdicts, per-shard SHA-256 provenance digest table, `axolabs_preflight_<slug>_<ts>` & `axolabs_lazarus_audit_<slug>_<ts>` filenames, and `Report Content SHA-256` footers)
+  - `crates/axolabs-core/src/engine/rule_evaluator.rs`, `crates/axolabs-core/src/collectors/weight_inspector.rs` (`files_scanned`, `detected_frameworks`, `scanned_at`, and diff-mode `shards` provenance digests)
+  - `src-tauri/src/lib.rs`, `src/hooks/useTauri.ts`, `src/types/audit.ts`, `src/App.tsx`, `src/components/preflight/PreflightChecker.tsx` (`export_preflight_report`, `export_lazarus_report`, `save_exported_report_file`, Enterprise `pdf_sarif` gating on Print/Save PDF, `<Spinner />` states, native Save dialog + saved path toast)
+- **Verification:**
+  - `cargo clippy --workspace -- -D warnings`: passed (0 warnings)
+  - `cargo test --workspace`: 64/64 Rust tests passed (`axolabs-core` 61 including Pre-Flight & Lazarus HTML/JSON redaction + SHA-256 tests, `license` 2, `axolabs-cli` 1)
+  - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors)
+  - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed

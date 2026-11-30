@@ -341,7 +341,7 @@ export function App() {
               />
             )}
             {tab === "drift" && <DriftView scans={scans} />}
-            {tab === "preflight" && <PreflightChecker />}
+            {tab === "preflight" && <PreflightChecker licenseStatus={licenseStatus} />}
             {tab === "settings" && (
               <SettingsView
                 licenseStatus={licenseStatus}

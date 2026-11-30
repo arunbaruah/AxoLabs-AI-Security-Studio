@@ -241,6 +241,9 @@ export interface PreflightCheckResult {
   risk_level: string;
   findings: FindingRecord[];
   mcp_servers: McpServerConfig[];
+  files_scanned?: number;
+  detected_frameworks?: string[];
+  scanned_at?: number;
 }
 
 export type ByokProvider = "gemini" | "openai" | "anthropic";
@@ -423,6 +426,7 @@ export interface ModelWeightDiffResult {
   clean_shard_count: number;
   suspect_shard_count: number;
   final_layer_shard: string | null;
+  shards: ShardScanSummary[];
   tensor_diffs: TensorWeightDiff[];
   total_modified_neurons: number;
   primary_modified_indices: number[];

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   UploadCloud,
   ShieldCheck,
@@ -9,8 +9,11 @@ import {
   FileText,
   GitCompare,
   AlertTriangle,
+  FileDown,
 } from "lucide-react";
 import type {
+  ExportedReport,
+  LicenseStatus,
   ModelWeightDiffResult,
   ModelWeightInspectionResult,
   PreflightCheckResult,
@@ -18,11 +21,76 @@ import type {
 import {
   invokeCheckPreflightMcp,
   invokeDiffModelWeights,
+  invokeExportLazarusReport,
+  invokeExportPreflightReport,
   invokeInspectModelWeights,
+  invokeSaveExportedReportFile,
   invokeScanAgenticAppFolder,
 } from "../../hooks/useTauri";
-import { severityBadgeClass } from "../../utils/auditMetrics";
+import { severityBadgeClass, triggerTextDownload } from "../../utils/auditMetrics";
 import { Spinner } from "../common/Spinner";
+
+interface Props {
+  licenseStatus: LicenseStatus | null;
+}
+
+type ExportActionKey = "html" | "json" | "pdf";
+
+function ExportToolbar({
+  busyKey,
+  hasPdfFeature,
+  onExportHtml,
+  onExportJson,
+  onPrintPdf,
+}: {
+  busyKey: ExportActionKey | null;
+  hasPdfFeature: boolean;
+  onExportHtml: () => void;
+  onExportJson: () => void;
+  onPrintPdf: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <button
+        type="button"
+        disabled={busyKey !== null}
+        onClick={onExportHtml}
+        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-[11px] font-medium text-slate-100 cursor-pointer"
+      >
+        {busyKey === "html" ? <Spinner className="w-3 h-3" /> : <FileDown className="w-3 h-3 text-sky-400" />}
+        {busyKey === "html" ? "Exporting..." : "Export HTML"}
+      </button>
+      <button
+        type="button"
+        disabled={busyKey !== null}
+        onClick={onExportJson}
+        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-[11px] font-medium text-slate-100 cursor-pointer"
+      >
+        {busyKey === "json" ? <Spinner className="w-3 h-3" /> : <FileDown className="w-3 h-3 text-emerald-400" />}
+        {busyKey === "json" ? "Exporting..." : "Export JSON"}
+      </button>
+      <button
+        type="button"
+        disabled={busyKey !== null}
+        onClick={onPrintPdf}
+        title={
+          hasPdfFeature
+            ? "Print / Save PDF report"
+            : "Enterprise Feature — activate an AXO1 license in AI & Vault"
+        }
+        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-[11px] font-medium text-slate-100 cursor-pointer"
+      >
+        {busyKey === "pdf" && <Spinner className="w-3 h-3" />}
+        {busyKey === "pdf" ? "Preparing PDF..." : "Print / Save PDF"}
+        {!hasPdfFeature && (
+          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">
+            Enterprise Feature
+          </span>
+        )}
+      </button>
+    </div>
+  );
+}
 
 const SAMPLE_MCP = `{
   "mcpServers": {
@@ -33,7 +101,13 @@ const SAMPLE_MCP = `{
   }
 }`;
 
-export function PreflightChecker() {
+export function PreflightChecker({ licenseStatus }: Props) {
+  const isEnterprise = Boolean(licenseStatus?.is_enterprise && licenseStatus.valid);
+  const hasPdfFeature = Boolean(
+    isEnterprise &&
+      (licenseStatus?.features.includes("*") || licenseStatus?.features.includes("pdf_sarif"))
+  );
+
   const [fileName, setFileName] = useState("mcp.json");
   const [content, setContent] = useState(SAMPLE_MCP);
   const [result, setResult] = useState<PreflightCheckResult | null>(null);
@@ -42,6 +116,9 @@ export function PreflightChecker() {
   const [scanningFolder, setScanningFolder] = useState(false);
   const [scannedFolderLabel, setScannedFolderLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [preflightExportBusy, setPreflightExportBusy] = useState<ExportActionKey | null>(null);
+  const [preflightExportToast, setPreflightExportToast] = useState<string | null>(null);
+  const [preflightExportErr, setPreflightExportErr] = useState<string | null>(null);
 
   // Lazarus Weight-Space Inspector (AI-MOD-003 & AI-MOD-004)
   const [inspectMode, setInspectMode] = useState<"single" | "diff">("single");
@@ -51,6 +128,84 @@ export function PreflightChecker() {
   const [weightResult, setWeightResult] = useState<ModelWeightInspectionResult | null>(null);
   const [diffResult, setDiffResult] = useState<ModelWeightDiffResult | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
+  const [lazarusExportBusy, setLazarusExportBusy] = useState<ExportActionKey | null>(null);
+  const [lazarusExportToast, setLazarusExportToast] = useState<string | null>(null);
+  const [lazarusExportErr, setLazarusExportErr] = useState<string | null>(null);
+
+  const deliverExportedReport = async (
+    report: ExportedReport,
+    format: "html" | "json",
+    forPdf: boolean
+  ): Promise<string | null> => {
+    if (forPdf) {
+      const win = window.open("", "_blank");
+      if (win) {
+        win.document.write(report.content);
+        win.document.close();
+        win.focus();
+        win.print();
+        return `Prepared print-to-PDF report (${report.suggested_filename}) • SHA-256: ${report.sha256.slice(0, 16)}...`;
+      }
+      triggerTextDownload(report.suggested_filename, report.content, "text/html");
+      return `Downloaded printable HTML (${report.suggested_filename}) • SHA-256: ${report.sha256.slice(0, 16)}...`;
+    }
+
+    try {
+      const targetSavePath = await save({
+        defaultPath: report.suggested_filename,
+        filters: [
+          {
+            name: format === "html" ? "HTML Report" : "JSON Report",
+            extensions: [format],
+          },
+        ],
+      });
+      if (!targetSavePath) {
+        return null;
+      }
+      const savedPath = await invokeSaveExportedReportFile(targetSavePath, report.content);
+      return `Saved report to ${savedPath} • SHA-256: ${report.sha256.slice(0, 16)}...`;
+    } catch {
+      const mime = format === "html" ? "text/html" : "application/json";
+      triggerTextDownload(report.suggested_filename, report.content, mime);
+      return `Downloaded ${report.suggested_filename} • SHA-256: ${report.sha256.slice(0, 16)}...`;
+    }
+  };
+
+  const handleExportPreflight = async (format: "html" | "json", forPdf = false) => {
+    if (!result) return;
+    setPreflightExportBusy(forPdf ? "pdf" : format);
+    setPreflightExportErr(null);
+    setPreflightExportToast(null);
+    try {
+      const report = await invokeExportPreflightReport(result, format, forPdf);
+      const msg = await deliverExportedReport(report, format, forPdf);
+      if (msg) setPreflightExportToast(msg);
+    } catch (err) {
+      setPreflightExportErr(String(err));
+    } finally {
+      setPreflightExportBusy(null);
+    }
+  };
+
+  const handleExportLazarus = async (format: "html" | "json", forPdf = false) => {
+    if (!weightResult && !diffResult) return;
+    setLazarusExportBusy(forPdf ? "pdf" : format);
+    setLazarusExportErr(null);
+    setLazarusExportToast(null);
+    try {
+      const input = weightResult
+        ? ({ mode: "single", ...weightResult } as const)
+        : ({ mode: "diff", ...diffResult! } as const);
+      const report = await invokeExportLazarusReport(input, format, forPdf);
+      const msg = await deliverExportedReport(report, format, forPdf);
+      if (msg) setLazarusExportToast(msg);
+    } catch (err) {
+      setLazarusExportErr(String(err));
+    } finally {
+      setLazarusExportBusy(null);
+    }
+  };
 
   const pickSafetensorsTarget = async (target: "suspect" | "clean", directory: boolean) => {
     try {
@@ -229,7 +384,7 @@ export function PreflightChecker() {
             </div>
           ) : (
             <>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm font-semibold">
                   {result.passed ? (
                     <ShieldCheck className="w-5 h-5 text-emerald-400" />
@@ -237,13 +392,31 @@ export function PreflightChecker() {
                     <ShieldAlert className="w-5 h-5 text-rose-400" />
                   )}
                   <span>
-                    {result.file_name} — {result.passed ? "POLICY PASS" : result.risk_level}
+                    {result.file_name} — {result.passed ? "SAFE" : result.risk_level}
+                  </span>
+                  <span className="text-xs font-normal text-slate-400">
+                    ({result.mcp_servers.length} MCP)
                   </span>
                 </div>
-                <span className="text-xs text-slate-400">
-                  {result.mcp_servers.length} MCP server(s) parsed
-                </span>
+                <ExportToolbar
+                  busyKey={preflightExportBusy}
+                  hasPdfFeature={hasPdfFeature}
+                  onExportHtml={() => void handleExportPreflight("html", false)}
+                  onExportJson={() => void handleExportPreflight("json", false)}
+                  onPrintPdf={() => void handleExportPreflight("html", true)}
+                />
               </div>
+
+              {preflightExportToast && (
+                <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/30 px-3 py-1.5 text-[11px] font-mono text-emerald-200 break-all">
+                  {preflightExportToast}
+                </div>
+              )}
+              {preflightExportErr && (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-[11px] text-rose-200">
+                  {preflightExportErr}
+                </div>
+              )}
 
               <div className="space-y-2 max-h-72 overflow-y-auto">
                 {result.findings.length === 0 ? (
@@ -439,10 +612,30 @@ export function PreflightChecker() {
                     : ""}
                 </span>
               </div>
-              <span className="text-[11px] font-mono text-slate-400">
-                {weightResult.scan_duration_ms} ms
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <ExportToolbar
+                  busyKey={lazarusExportBusy}
+                  hasPdfFeature={hasPdfFeature}
+                  onExportHtml={() => void handleExportLazarus("html", false)}
+                  onExportJson={() => void handleExportLazarus("json", false)}
+                  onPrintPdf={() => void handleExportLazarus("html", true)}
+                />
+                <span className="text-[11px] font-mono text-slate-400">
+                  {weightResult.scan_duration_ms} ms
+                </span>
+              </div>
             </div>
+
+            {lazarusExportToast && (
+              <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/30 px-3 py-1.5 text-[11px] font-mono text-emerald-200 break-all">
+                {lazarusExportToast}
+              </div>
+            )}
+            {lazarusExportErr && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-[11px] text-rose-200">
+                {lazarusExportErr}
+              </div>
+            )}
 
             {weightResult.warnings.length > 0 && (
               <div className="rounded-lg border border-amber-500/40 bg-amber-950/20 px-3 py-2 space-y-1">
@@ -582,10 +775,30 @@ export function PreflightChecker() {
                   {diffResult.final_layer_shard ? ` (${diffResult.final_layer_shard})` : ""}
                 </span>
               </div>
-              <span className="text-[11px] font-mono text-slate-400">
-                {diffResult.scan_duration_ms} ms
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <ExportToolbar
+                  busyKey={lazarusExportBusy}
+                  hasPdfFeature={hasPdfFeature}
+                  onExportHtml={() => void handleExportLazarus("html", false)}
+                  onExportJson={() => void handleExportLazarus("json", false)}
+                  onPrintPdf={() => void handleExportLazarus("html", true)}
+                />
+                <span className="text-[11px] font-mono text-slate-400">
+                  {diffResult.scan_duration_ms} ms
+                </span>
+              </div>
             </div>
+
+            {lazarusExportToast && (
+              <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/30 px-3 py-1.5 text-[11px] font-mono text-emerald-200 break-all">
+                {lazarusExportToast}
+              </div>
+            )}
+            {lazarusExportErr && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-[11px] text-rose-200">
+                {lazarusExportErr}
+              </div>
+            )}
             {diffResult.tensor_diffs.map((td) => (
               <div
                 key={td.tensor_name}

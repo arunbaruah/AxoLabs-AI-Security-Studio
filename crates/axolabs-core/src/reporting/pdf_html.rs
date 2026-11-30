@@ -14,12 +14,24 @@ fn maybe_redact(input: &str, sanitize: bool, ctx: &RedactionContext) -> String {
     out
 }
 
-fn escape_html(raw: &str) -> String {
+pub(crate) fn escape_html(raw: &str) -> String {
     raw.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
+}
+
+pub(crate) fn wrap_html_with_sha256_footer(body_without_footer: &str) -> (String, String) {
+    let body_sha256 = compute_sha256(body_without_footer);
+    let with_footer = body_without_footer.replace(
+        "</body>",
+        &format!(
+            "<footer style='margin-top:2rem;font-size:0.75rem;color:#475569;'>Report Content SHA-256: <code>{body_sha256}</code></footer></body>"
+        ),
+    );
+    let final_sha = compute_sha256(&with_footer);
+    (with_footer, final_sha)
 }
 
 /// Format OS header cleanly without repeating build numbers (e.g. `Windows 11 (Build 26200)`).
@@ -57,7 +69,7 @@ fn format_scan_timestamp(scan: &ScanRecord) -> String {
     }
 }
 
-fn pretty_evidence_json(raw: &str) -> String {
+pub(crate) fn pretty_evidence_json(raw: &str) -> String {
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) {
         if let Ok(pretty) = serde_json::to_string_pretty(&val) {
             return pretty;
@@ -317,15 +329,7 @@ pub fn generate_html_report(
         finding_rows = finding_rows,
     );
 
-    let body_sha256 = compute_sha256(&body);
-    let with_footer = body.replace(
-        "</body>",
-        &format!(
-            "<footer style='margin-top:2rem;font-size:0.75rem;color:#475569;'>Report Content SHA-256: <code>{body_sha256}</code></footer></body>"
-        ),
-    );
-    let final_sha = compute_sha256(&with_footer);
-    (with_footer, final_sha)
+    wrap_html_with_sha256_footer(&body)
 }
 
 #[cfg(test)]

@@ -141,6 +141,8 @@ pub struct ModelWeightDiffResult {
     pub suspect_shard_count: usize,
     #[serde(default)]
     pub final_layer_shard: Option<String>,
+    #[serde(default)]
+    pub shards: Vec<ShardScanSummary>,
     pub tensor_diffs: Vec<TensorWeightDiff>,
     pub total_modified_neurons: usize,
     pub primary_modified_indices: Vec<usize>,
@@ -1161,8 +1163,35 @@ pub fn diff_model_weights(clean_path: &Path, suspect_path: &Path) -> Result<Mode
     let final_layer_shard = if matched_shards.is_empty() {
         None
     } else {
-        Some(matched_shards.into_iter().collect::<Vec<_>>().join(", "))
+        Some(matched_shards.iter().cloned().collect::<Vec<_>>().join(", "))
     };
+
+    // Collect SHA-256 + provenance digests across all suspect shard(s) for report provenance auditing.
+    let suspect_shard_paths: Vec<PathBuf> = if suspect_path.is_dir() {
+        discover_safetensors_shards_in_dir(suspect_path).unwrap_or_default()
+    } else {
+        vec![suspect_path.to_path_buf()]
+    };
+    let manifest = load_provenance_manifest(None);
+    let mut shards = Vec::with_capacity(suspect_shard_paths.len());
+    for sp in suspect_shard_paths {
+        let file_name = sp
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let file_size_bytes = std::fs::metadata(&sp).map(|m| m.len()).unwrap_or(0);
+        let sha256 = compute_streaming_sha256(&sp).unwrap_or_default();
+        let prov = verify_model_provenance(&sp, &sha256, &manifest);
+        let contains_final_layer = matched_shards.contains(&file_name);
+        shards.push(ShardScanSummary {
+            file_name,
+            file_path: sp.to_string_lossy().into_owned(),
+            file_size_bytes,
+            sha256,
+            provenance_status: prov,
+            contains_final_layer,
+        });
+    }
 
     Ok(ModelWeightDiffResult {
         clean_path: clean_path.to_string_lossy().into_owned(),
@@ -1171,6 +1200,7 @@ pub fn diff_model_weights(clean_path: &Path, suspect_path: &Path) -> Result<Mode
         clean_shard_count,
         suspect_shard_count,
         final_layer_shard,
+        shards,
         tensor_diffs,
         total_modified_neurons,
         primary_modified_indices,

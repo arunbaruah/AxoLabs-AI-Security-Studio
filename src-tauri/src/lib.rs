@@ -32,6 +32,10 @@ use axolabs_core::remediation::{
     restore_quarantined_file_in_root, verify_network_exposure_closed, ConfigPatchPreview,
     QuarantineManifest, VerifyFixResult,
 };
+use axolabs_core::reporting::preflight_lazarus::{
+    export_lazarus_report as core_export_lazarus_report,
+    export_preflight_report as core_export_preflight_report, LazarusReportInput,
+};
 use axolabs_core::reporting::{export_scan_report, ExportedReport, ReportFormat};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -680,6 +684,56 @@ fn export_report(
 }
 
 #[tauri::command]
+fn export_preflight_report(
+    result: PreflightCheckResult,
+    format: ReportFormat,
+    for_pdf: Option<bool>,
+) -> Result<ExportedReport, IpcError> {
+    if for_pdf.unwrap_or(false) {
+        require_enterprise_feature("pdf_sarif")?;
+    }
+    let ctx = current_redaction_context();
+    Ok(core_export_preflight_report(&result, format, &ctx)?)
+}
+
+#[tauri::command]
+fn export_lazarus_report(
+    input: LazarusReportInput,
+    format: ReportFormat,
+    for_pdf: Option<bool>,
+) -> Result<ExportedReport, IpcError> {
+    if for_pdf.unwrap_or(false) {
+        require_enterprise_feature("pdf_sarif")?;
+    }
+    let ctx = current_redaction_context();
+    Ok(core_export_lazarus_report(&input, format, &ctx)?)
+}
+
+#[tauri::command]
+fn save_exported_report_file(file_path: String, content: String) -> Result<String, IpcError> {
+    let trimmed = file_path.trim();
+    if trimmed.is_empty() {
+        return Err(IpcError {
+            code: "VALIDATION_ERROR".to_string(),
+            message: "Save path cannot be empty".to_string(),
+        });
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.ends_with(".html") || lower.ends_with(".json")) {
+        return Err(IpcError {
+            code: "VALIDATION_ERROR".to_string(),
+            message: "Exported report path must end with .html or .json".to_string(),
+        });
+    }
+    let path = PathBuf::from(trimmed);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(AppError::Io)?;
+    }
+    std::fs::write(&path, content.as_bytes()).map_err(AppError::Io)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn open_browser_extension_settings(
     browser: String,
     extension_id: String,
@@ -900,6 +954,9 @@ pub fn run() {
             synthesize_executive_brief,
             redact_preview,
             export_report,
+            export_preflight_report,
+            export_lazarus_report,
+            save_exported_report_file,
             open_browser_extension_settings,
             quarantine_file,
             restore_quarantined_file,

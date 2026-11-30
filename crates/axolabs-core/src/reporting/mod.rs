@@ -1,4 +1,5 @@
 pub mod pdf_html;
+pub mod preflight_lazarus;
 pub mod sarif_json;
 pub mod sbom;
 
