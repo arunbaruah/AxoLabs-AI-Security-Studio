@@ -1,6 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Stronghold } from "@tauri-apps/plugin-stronghold";
-import type { ByokProvider, DbStatus, HealthCheckResponse } from "../types/audit";
+import type {
+  AssetRecord,
+  ByokProvider,
+  DbStatus,
+  HealthCheckResponse,
+  Phase1Telemetry,
+  ScanProgressEvent,
+} from "../types/audit";
 
 export async function invokeHealthCheck(): Promise<HealthCheckResponse> {
   return invoke<HealthCheckResponse>("health_check");
@@ -12,6 +20,20 @@ export async function invokeGetDbStatus(): Promise<DbStatus> {
 
 export async function invokeGetVaultSaltInfo(): Promise<string> {
   return invoke<string>("get_vault_salt_info");
+}
+
+export async function invokeCollectCoreTelemetry(): Promise<Phase1Telemetry> {
+  return invoke<Phase1Telemetry>("collect_core_telemetry");
+}
+
+export async function invokeListScanAssets(scanId: string): Promise<AssetRecord[]> {
+  return invoke<AssetRecord[]>("list_scan_assets", { scanId });
+}
+
+export function listenScanProgress(
+  handler: (event: ScanProgressEvent) => void
+): Promise<UnlistenFn> {
+  return listen<ScanProgressEvent>("scan:progress", (e) => handler(e.payload));
 }
 
 /**

@@ -1,11 +1,12 @@
-pub use aegis_core::{db, error};
+pub use aegis_core::{collectors, db, error};
 
-use aegis_core::db::{DatabaseManager, DbStatus};
+use aegis_core::collectors::{run_phase1_collectors, Phase1Telemetry};
+use aegis_core::db::{new_uuid_v7, AssetRecord, DatabaseManager, DbStatus, ScanRecord};
 use aegis_core::error::AppError;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::{Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Debug, Serialize)]
 pub struct IpcError {
@@ -68,6 +69,57 @@ fn get_vault_salt_info(state: State<'_, AppState>) -> Result<String, IpcError> {
     Ok(vault_path.to_string_lossy().into_owned())
 }
 
+#[tauri::command]
+async fn collect_core_telemetry(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Phase1Telemetry, IpcError> {
+    let scan_id = new_uuid_v7();
+    let started_at = chrono::Utc::now().timestamp();
+
+    let telemetry = run_phase1_collectors(&scan_id, Vec::new(), |progress| {
+        let _ = app.emit("scan:progress", progress);
+    })
+    .await?;
+
+    let scan = ScanRecord {
+        scan_id: scan_id.clone(),
+        started_at,
+        completed_at: Some(chrono::Utc::now().timestamp()),
+        status: "COMPLETED".to_string(),
+        host_os: telemetry.os.host_os.clone(),
+        os_version: telemetry.os.os_version.clone(),
+        kernel_version: telemetry.os.kernel_version.clone(),
+        overall_score: None,
+        critical_count: 0,
+        high_count: 0,
+        medium_count: 0,
+        low_count: 0,
+        report_sha256: None,
+    };
+
+    let mut db = state.db.lock().map_err(|_| IpcError {
+        code: "LOCK_POISONED".to_string(),
+        message: "Database lock poisoned".to_string(),
+    })?;
+    db.insert_scan(&scan)?;
+    db.insert_assets(&telemetry.assets)?;
+
+    Ok(telemetry)
+}
+
+#[tauri::command]
+fn list_scan_assets(
+    state: State<'_, AppState>,
+    scan_id: String,
+) -> Result<Vec<AssetRecord>, IpcError> {
+    let db = state.db.lock().map_err(|_| IpcError {
+        code: "LOCK_POISONED".to_string(),
+        message: "Database lock poisoned".to_string(),
+    })?;
+    Ok(db.list_assets_for_scan(&scan_id)?)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -99,6 +151,8 @@ pub fn run() {
             health_check,
             get_db_status,
             get_vault_salt_info,
+            collect_core_telemetry,
+            list_scan_assets,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

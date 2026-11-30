@@ -136,6 +136,18 @@ pub fn new_uuid_v7() -> String {
     uuid::Uuid::now_v7().to_string()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssetRecord {
+    pub asset_id: String,
+    pub scan_id: String,
+    pub asset_type: String,
+    pub name: String,
+    pub version: Option<String>,
+    pub purl: Option<String>,
+    pub location: Option<String>,
+    pub metadata_json: Option<String>,
+}
+
 /// Manages both `audit_state.db` and `threat_intel.db` with WAL mode and strict foreign keys.
 pub struct DatabaseManager {
     pub audit_conn: Connection,
@@ -239,6 +251,90 @@ impl DatabaseManager {
             ],
         )?;
         Ok(())
+    }
+
+    pub fn update_scan_completion(
+        &self,
+        scan_id: &str,
+        completed_at: i64,
+        status: &str,
+        overall_score: Option<i64>,
+        counts: (i64, i64, i64, i64),
+        report_sha256: Option<&str>,
+    ) -> AppResult<()> {
+        self.audit_conn.execute(
+            "UPDATE scans
+             SET completed_at = ?2,
+                 status = ?3,
+                 overall_score = ?4,
+                 critical_count = ?5,
+                 high_count = ?6,
+                 medium_count = ?7,
+                 low_count = ?8,
+                 report_sha256 = ?9
+             WHERE scan_id = ?1",
+            params![
+                scan_id,
+                completed_at,
+                status,
+                overall_score,
+                counts.0,
+                counts.1,
+                counts.2,
+                counts.3,
+                report_sha256,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn insert_assets(&mut self, assets: &[AssetRecord]) -> AppResult<()> {
+        let tx = self.audit_conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO assets (
+                    asset_id, scan_id, asset_type, name, version, purl, location, metadata_json
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            for asset in assets {
+                stmt.execute(params![
+                    asset.asset_id,
+                    asset.scan_id,
+                    asset.asset_type,
+                    asset.name,
+                    asset.version,
+                    asset.purl,
+                    asset.location,
+                    asset.metadata_json,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn list_assets_for_scan(&self, scan_id: &str) -> AppResult<Vec<AssetRecord>> {
+        let mut stmt = self.audit_conn.prepare(
+            "SELECT asset_id, scan_id, asset_type, name, version, purl, location, metadata_json
+             FROM assets WHERE scan_id = ?1 ORDER BY asset_type, name",
+        )?;
+        let rows = stmt.query_map(params![scan_id], |row| {
+            Ok(AssetRecord {
+                asset_id: row.get(0)?,
+                scan_id: row.get(1)?,
+                asset_type: row.get(2)?,
+                name: row.get(3)?,
+                version: row.get(4)?,
+                purl: row.get(5)?,
+                location: row.get(6)?,
+                metadata_json: row.get(7)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
     }
 
     pub fn list_scans(&self) -> AppResult<Vec<ScanRecord>> {

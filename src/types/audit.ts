@@ -22,4 +22,74 @@ export interface ScanProgressEvent {
   message: string;
 }
 
+export interface AssetRecord {
+  asset_id: string;
+  scan_id: string;
+  asset_type: string;
+  name: string;
+  version: string | null;
+  purl: string | null;
+  location: string | null;
+  metadata_json: string | null;
+}
+
+export interface OsTelemetry {
+  host_os: string;
+  os_name: string;
+  os_version: string;
+  kernel_version: string;
+  hostname: string;
+  current_user: string;
+  home_dir: string;
+  local_users: string[];
+  admin_users: string[];
+  disk_encryption: "Enabled" | "Disabled" | "RequiresElevation" | "Unknown";
+  disk_encryption_detail: string;
+  firewall_status:
+    | "Enabled"
+    | "PartiallyDisabled"
+    | "Disabled"
+    | "RequiresElevation"
+    | "Unknown";
+  firewall_detail: string;
+  sudoers_nopasswd_entries: string[];
+}
+
+export interface ListeningSocket {
+  protocol: string;
+  bind_address: string;
+  port: number;
+  pid: number | null;
+  process_name: string;
+  is_wildcard_bind: boolean;
+}
+
+export interface PackageAsset {
+  ecosystem: string;
+  name: string;
+  version: string;
+  purl: string;
+  location: string;
+}
+
+export interface BrowserExtension {
+  browser: string;
+  extension_id: string;
+  name: string;
+  version: string;
+  permissions: string[];
+  host_permissions: string[];
+  has_broad_host_access: boolean;
+  manifest_path: string;
+}
+
+export interface Phase1Telemetry {
+  scan_id: string;
+  os: OsTelemetry;
+  sockets: ListeningSocket[];
+  packages: PackageAsset[];
+  browser_extensions: BrowserExtension[];
+  assets: AssetRecord[];
+}
+
 export type ByokProvider = "gemini" | "openai" | "anthropic";
