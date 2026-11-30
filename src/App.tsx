@@ -292,8 +292,14 @@ export function App() {
                 scanId={activeScan?.scan_id ?? null}
                 findings={findings}
                 suppressions={suppressions}
-                onRefreshSuppressions={() => {
+                onRefreshSuppressions={(updatedScan) => {
                   void invokeListSuppressions().then(setSuppressions);
+                  if (updatedScan) {
+                    setActiveScan(updatedScan);
+                    setScans((prev) =>
+                      prev.map((s) => (s.scan_id === updatedScan.scan_id ? updatedScan : s))
+                    );
+                  }
                 }}
               />
             )}

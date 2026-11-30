@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { Cpu, KeyRound, Shield, Play, Square } from "lucide-react";
-import type { ByokProvider, SidecarStatus } from "../../types/audit";
+import { Archive, Cpu, KeyRound, RotateCcw, Shield, Play, Square } from "lucide-react";
+import type { ByokProvider, QuarantineManifest, SidecarStatus } from "../../types/audit";
 import {
   StrongholdKeyVault,
   invokeEnsureVaultReady,
   invokeGetSidecarStatus,
+  invokeListQuarantinedFiles,
   invokeRedactPreview,
+  invokeRestoreQuarantinedFile,
   invokeStartLocalSidecar,
   invokeStopLocalSidecar,
 } from "../../hooks/useTauri";
@@ -31,12 +33,31 @@ export function SettingsView() {
   );
   const [redactOut, setRedactOut] = useState("");
 
+  // Quarantine Vault
+  const [quarantined, setQuarantined] = useState<QuarantineManifest[]>([]);
+  const [quarantineMsg, setQuarantineMsg] = useState<string | null>(null);
+
   useEffect(() => {
     invokeEnsureVaultReady().catch(() => {});
     invokeGetSidecarStatus()
       .then(setSidecar)
       .catch(() => {});
+    invokeListQuarantinedFiles()
+      .then(setQuarantined)
+      .catch(() => {});
   }, []);
+
+  const handleRestoreQuarantined = async (item: QuarantineManifest) => {
+    setQuarantineMsg(null);
+    try {
+      const restored = await invokeRestoreQuarantinedFile(item.quarantine_id);
+      setQuarantineMsg(`Restored ${restored.file_name} to ${restored.original_path}`);
+      const list = await invokeListQuarantinedFiles();
+      setQuarantined(list);
+    } catch (err) {
+      setQuarantineMsg(`Restore error: ${String(err)}`);
+    }
+  };
 
   const handleStartSidecar = async () => {
     setSidecarMsg(null);
@@ -222,6 +243,52 @@ export function SettingsView() {
           <pre className="p-2.5 rounded-lg bg-slate-950 border border-emerald-500/30 font-mono text-xs text-emerald-300 whitespace-pre-wrap">
             {redactOut}
           </pre>
+        )}
+      </section>
+
+      {/* Safe File Quarantine Vault */}
+      <section className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+            <Archive className="w-4 h-4 text-rose-400" />
+            Safe Quarantine Vault (~/.axolabs/quarantine/)
+          </h3>
+          <span className="text-xs text-slate-400">
+            {quarantined.length} quarantined artifact(s)
+          </span>
+        </div>
+        {quarantineMsg && <p className="text-xs text-emerald-300">{quarantineMsg}</p>}
+        {quarantined.length === 0 ? (
+          <p className="text-xs text-slate-400">
+            No files are currently quarantined. Malicious Pickle/PyTorch files moved via{" "}
+            <strong>Quarantine File</strong> can be restored here anytime.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {quarantined.map((q) => (
+              <div
+                key={q.quarantine_id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs"
+              >
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-semibold text-slate-200">{q.file_name}</div>
+                  <div className="font-mono text-[11px] text-slate-400 truncate">
+                    Original: {q.original_path}
+                  </div>
+                  <div className="font-mono text-[10px] text-slate-500">
+                    SHA-256: {q.sha256} • {q.size_bytes} bytes
+                  </div>
+                </div>
+                <button
+                  onClick={() => void handleRestoreQuarantined(q)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
+                  Restore File
+                </button>
+              </div>
+            ))}
+          </div>
         )}
       </section>
     </div>

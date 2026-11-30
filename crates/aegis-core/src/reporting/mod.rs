@@ -3,7 +3,7 @@ pub mod sarif_json;
 pub mod sbom;
 
 use crate::ai::redactor::RedactionContext;
-use crate::db::DatabaseManager;
+use crate::db::{DatabaseManager, FindingRecord};
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -32,19 +32,58 @@ pub fn compute_sha256(content: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
+fn severity_rank(sev: &str) -> u8 {
+    match sev.trim().to_ascii_uppercase().as_str() {
+        "CRITICAL" => 4,
+        "HIGH" => 3,
+        "MEDIUM" => 2,
+        "LOW" => 1,
+        _ => 0,
+    }
+}
+
+/// Filter findings at or above an optional minimum severity (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`).
+pub fn filter_findings_by_min_severity(
+    findings: &[FindingRecord],
+    min_severity: Option<&str>,
+) -> Vec<FindingRecord> {
+    let Some(min_sev) = min_severity.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("ALL")) else {
+        return findings.to_vec();
+    };
+    let threshold = severity_rank(min_sev);
+    findings
+        .iter()
+        .filter(|f| severity_rank(&f.severity) >= threshold)
+        .cloned()
+        .collect()
+}
+
 pub fn export_scan_report(
     db: &DatabaseManager,
     scan_id: &str,
     format: ReportFormat,
     sanitize: bool,
+    min_severity: Option<&str>,
     ctx: &RedactionContext,
 ) -> AppResult<ExportedReport> {
-    let scan = db
+    let mut scan = db
         .list_scans()?
         .into_iter()
         .find(|s| s.scan_id == scan_id)
         .ok_or_else(|| AppError::NotFound(format!("Scan {scan_id} not found")))?;
-    let findings = db.list_findings_for_scan(scan_id)?;
+    let all_findings = db.list_findings_for_scan(scan_id)?;
+    let findings = filter_findings_by_min_severity(&all_findings, min_severity);
+
+    if min_severity
+        .map(|s| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("ALL"))
+        .unwrap_or(false)
+    {
+        scan.critical_count = findings.iter().filter(|f| f.severity == "CRITICAL").count() as i64;
+        scan.high_count = findings.iter().filter(|f| f.severity == "HIGH").count() as i64;
+        scan.medium_count = findings.iter().filter(|f| f.severity == "MEDIUM").count() as i64;
+        scan.low_count = findings.iter().filter(|f| f.severity == "LOW").count() as i64;
+    }
+
     let attack_paths = db.list_attack_paths_for_scan(scan_id)?;
     let assets = db.list_assets_for_scan(scan_id)?;
 
@@ -166,7 +205,7 @@ mod tests {
     fn test_html_report_sanitize_toggle_zero_leak_and_sha256() {
         let (db, scan_id, ctx) = fixture_db();
         let sanitized =
-            export_scan_report(&db, &scan_id, ReportFormat::Html, true, &ctx).expect("html");
+            export_scan_report(&db, &scan_id, ReportFormat::Html, true, None, &ctx).expect("html");
         assert!(sanitized
             .suggested_filename
             .starts_with("axolabs_security_audit_"));
@@ -192,7 +231,7 @@ mod tests {
     fn test_sarif_2_1_0_schema_compliance() {
         let (db, scan_id, ctx) = fixture_db();
         let exported =
-            export_scan_report(&db, &scan_id, ReportFormat::Sarif, true, &ctx).expect("sarif");
+            export_scan_report(&db, &scan_id, ReportFormat::Sarif, true, None, &ctx).expect("sarif");
         assert!(exported
             .suggested_filename
             .starts_with("axolabs_security_audit_"));
@@ -210,8 +249,8 @@ mod tests {
     #[test]
     fn test_cyclonedx_sbom_contains_purl_components() {
         let (db, scan_id, ctx) = fixture_db();
-        let exported =
-            export_scan_report(&db, &scan_id, ReportFormat::Cyclonedx, false, &ctx).expect("cdx");
+        let exported = export_scan_report(&db, &scan_id, ReportFormat::Cyclonedx, false, None, &ctx)
+            .expect("cdx");
         let val: serde_json::Value = serde_json::from_str(&exported.content).expect("json");
         assert_eq!(val["bomFormat"], "CycloneDX");
         assert_eq!(val["specVersion"], "1.5");
@@ -219,5 +258,58 @@ mod tests {
             val["components"][0]["purl"],
             "pkg:pypi/langchain@0.1.10"
         );
+    }
+
+    #[test]
+    fn test_severity_filtered_report_generation() {
+        let (mut db, scan_id, ctx) = fixture_db();
+        db.insert_findings(&[
+            FindingRecord {
+                finding_id: "f-med".to_string(),
+                scan_id: scan_id.clone(),
+                asset_id: None,
+                fingerprint: "fp-med".to_string(),
+                rule_id: "OS-EXT-001".to_string(),
+                category: "SOFTWARE".to_string(),
+                title: "Medium browser ext".to_string(),
+                severity: "MEDIUM".to_string(),
+                cvss_score: Some(5.0),
+                epss_score: Some(0.1),
+                is_kev: false,
+                evidence_json: "{}".to_string(),
+                compliance_tags: vec![],
+                remediation_cmd: None,
+                ai_explanation: None,
+            },
+            FindingRecord {
+                finding_id: "f-low".to_string(),
+                scan_id: scan_id.clone(),
+                asset_id: None,
+                fingerprint: "fp-low".to_string(),
+                rule_id: "INFO-001".to_string(),
+                category: "OS".to_string(),
+                title: "Low hygiene notice".to_string(),
+                severity: "LOW".to_string(),
+                cvss_score: Some(2.0),
+                epss_score: Some(0.01),
+                is_kev: false,
+                evidence_json: "{}".to_string(),
+                compliance_tags: vec![],
+                remediation_cmd: None,
+                ai_explanation: None,
+            },
+        ])
+        .expect("insert extra findings");
+
+        let high_plus = export_scan_report(&db, &scan_id, ReportFormat::Json, false, Some("HIGH"), &ctx)
+            .expect("high+");
+        let parsed: serde_json::Value = serde_json::from_str(&high_plus.content).expect("json");
+        assert_eq!(parsed["findings"].as_array().expect("arr").len(), 1);
+        assert_eq!(parsed["findings"][0]["rule_id"], "SEC-KEY-001");
+
+        let med_plus = export_scan_report(&db, &scan_id, ReportFormat::Html, false, Some("MEDIUM"), &ctx)
+            .expect("med+");
+        assert!(med_plus.content.contains("Medium browser ext"));
+        assert!(!med_plus.content.contains("Low hygiene notice"));
     }
 }

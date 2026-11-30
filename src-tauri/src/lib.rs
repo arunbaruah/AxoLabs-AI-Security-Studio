@@ -1,4 +1,4 @@
-pub use aegis_core::{ai, collectors, db, engine, error, reporting};
+pub use aegis_core::{ai, collectors, db, engine, error, remediation, reporting};
 
 use aegis_core::ai::llm_client::{
     explain_findings_local, synthesize_executive_brief_byok, ExecutiveBrief, LlmProviderMode,
@@ -12,11 +12,18 @@ use aegis_core::db::{
     ScanRecord, SuppressionRecord,
 };
 use aegis_core::engine::drift_engine::{compute_scan_diff, DriftDiff};
+use aegis_core::engine::risk_scorer::compute_risk_summary;
 use aegis_core::engine::rule_evaluator::{
     check_preflight_content, load_rules, PreflightCheckResult, RuleDefinition,
 };
 use aegis_core::engine::{evaluate_and_persist_scan, run_full_audit_pipeline, FullAuditResult};
 use aegis_core::error::AppError;
+use aegis_core::remediation::{
+    apply_config_patch_for_finding, default_quarantine_root, launch_browser_extension_settings,
+    list_quarantined_files_in_root, preview_config_patch_for_finding, quarantine_file_in_root,
+    restore_quarantined_file_in_root, verify_network_exposure_closed, ConfigPatchPreview,
+    QuarantineManifest, VerifyFixResult,
+};
 use aegis_core::reporting::{export_scan_report, ExportedReport, ReportFormat};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -293,6 +300,26 @@ fn check_preflight_mcp(
     Ok(check_preflight_content(&file_name, &content)?)
 }
 
+fn recalculate_scan_after_suppression(
+    db: &DatabaseManager,
+    scan_id: &str,
+) -> Result<Option<ScanRecord>, IpcError> {
+    let findings = db.list_findings_for_scan(scan_id)?;
+    let attack_paths = db.list_attack_paths_for_scan(scan_id)?;
+    let suppressions = db.list_suppressions()?;
+    let now = chrono::Utc::now().timestamp();
+    let summary = compute_risk_summary(&findings, &attack_paths, &suppressions, now);
+    db.update_scan_scores(
+        scan_id,
+        summary.overall_score,
+        summary.critical_count,
+        summary.high_count,
+        summary.medium_count,
+        summary.low_count,
+    )?;
+    Ok(db.list_scans()?.into_iter().find(|s| s.scan_id == scan_id))
+}
+
 #[tauri::command]
 fn upsert_suppression(
     state: State<'_, AppState>,
@@ -300,7 +327,8 @@ fn upsert_suppression(
     status: String,
     justification: String,
     expires_at: Option<i64>,
-) -> Result<(), IpcError> {
+    scan_id: Option<String>,
+) -> Result<Option<ScanRecord>, IpcError> {
     if justification.trim().is_empty() {
         return Err(IpcError {
             code: "VALIDATION_ERROR".to_string(),
@@ -318,17 +346,68 @@ fn upsert_suppression(
         created_at: chrono::Utc::now().timestamp(),
         expires_at,
     })?;
-    Ok(())
+    if let Some(sid) = scan_id.as_deref() {
+        return recalculate_scan_after_suppression(&db, sid);
+    }
+    Ok(None)
 }
 
 #[tauri::command]
-fn delete_suppression(state: State<'_, AppState>, fingerprint: String) -> Result<(), IpcError> {
+fn bulk_upsert_suppressions(
+    state: State<'_, AppState>,
+    fingerprints: Vec<String>,
+    status: String,
+    justification: String,
+    expires_at: Option<i64>,
+    scan_id: Option<String>,
+) -> Result<Option<ScanRecord>, IpcError> {
+    if fingerprints.is_empty() {
+        return Err(IpcError {
+            code: "VALIDATION_ERROR".to_string(),
+            message: "Select at least one finding to suppress".to_string(),
+        });
+    }
+    if justification.trim().is_empty() {
+        return Err(IpcError {
+            code: "VALIDATION_ERROR".to_string(),
+            message: "Suppression justification is mandatory".to_string(),
+        });
+    }
+    let db = state.db.lock().map_err(|_| IpcError {
+        code: "LOCK_POISONED".to_string(),
+        message: "Database lock poisoned".to_string(),
+    })?;
+    let now = chrono::Utc::now().timestamp();
+    for fp in fingerprints {
+        db.upsert_suppression(&SuppressionRecord {
+            fingerprint: fp,
+            status: status.clone(),
+            justification: justification.clone(),
+            created_at: now,
+            expires_at,
+        })?;
+    }
+    if let Some(sid) = scan_id.as_deref() {
+        return recalculate_scan_after_suppression(&db, sid);
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+fn delete_suppression(
+    state: State<'_, AppState>,
+    fingerprint: String,
+    scan_id: Option<String>,
+) -> Result<Option<ScanRecord>, IpcError> {
     let db = state.db.lock().map_err(|_| IpcError {
         code: "LOCK_POISONED".to_string(),
         message: "Database lock poisoned".to_string(),
     })?;
     db.delete_suppression(&fingerprint)?;
-    Ok(())
+    if let Some(sid) = scan_id.as_deref() {
+        return recalculate_scan_after_suppression(&db, sid);
+    }
+    Ok(None)
 }
 
 #[tauri::command]
@@ -466,13 +545,86 @@ fn export_report(
     scan_id: String,
     format: ReportFormat,
     sanitize: bool,
+    min_severity: Option<String>,
 ) -> Result<ExportedReport, IpcError> {
     let db = state.db.lock().map_err(|_| IpcError {
         code: "LOCK_POISONED".to_string(),
         message: "Database lock poisoned".to_string(),
     })?;
     let ctx = current_redaction_context();
-    Ok(export_scan_report(&db, &scan_id, format, sanitize, &ctx)?)
+    Ok(export_scan_report(
+        &db,
+        &scan_id,
+        format,
+        sanitize,
+        min_severity.as_deref(),
+        &ctx,
+    )?)
+}
+
+#[tauri::command]
+fn open_browser_extension_settings(
+    browser: String,
+    extension_id: String,
+) -> Result<String, IpcError> {
+    Ok(launch_browser_extension_settings(&browser, &extension_id)?)
+}
+
+#[tauri::command]
+fn quarantine_file(file_path: String) -> Result<QuarantineManifest, IpcError> {
+    let root = default_quarantine_root()?;
+    Ok(quarantine_file_in_root(&root, std::path::Path::new(&file_path))?)
+}
+
+#[tauri::command]
+fn restore_quarantined_file(quarantine_id: String) -> Result<QuarantineManifest, IpcError> {
+    let root = default_quarantine_root()?;
+    Ok(restore_quarantined_file_in_root(&root, &quarantine_id)?)
+}
+
+#[tauri::command]
+fn list_quarantined_files() -> Result<Vec<QuarantineManifest>, IpcError> {
+    let root = default_quarantine_root()?;
+    Ok(list_quarantined_files_in_root(&root)?)
+}
+
+#[tauri::command]
+fn preview_config_patch(
+    state: State<'_, AppState>,
+    finding_id: String,
+) -> Result<ConfigPatchPreview, IpcError> {
+    let db = state.db.lock().map_err(|_| IpcError {
+        code: "LOCK_POISONED".to_string(),
+        message: "Database lock poisoned".to_string(),
+    })?;
+    let finding = db.find_finding_by_id(&finding_id)?;
+    Ok(preview_config_patch_for_finding(&finding)?)
+}
+
+#[tauri::command]
+fn apply_config_patch(
+    state: State<'_, AppState>,
+    finding_id: String,
+) -> Result<ConfigPatchPreview, IpcError> {
+    let db = state.db.lock().map_err(|_| IpcError {
+        code: "LOCK_POISONED".to_string(),
+        message: "Database lock poisoned".to_string(),
+    })?;
+    let finding = db.find_finding_by_id(&finding_id)?;
+    Ok(apply_config_patch_for_finding(&finding)?)
+}
+
+#[tauri::command]
+fn verify_finding_fix(
+    state: State<'_, AppState>,
+    finding_id: String,
+) -> Result<VerifyFixResult, IpcError> {
+    let db = state.db.lock().map_err(|_| IpcError {
+        code: "LOCK_POISONED".to_string(),
+        message: "Database lock poisoned".to_string(),
+    })?;
+    let finding = db.find_finding_by_id(&finding_id)?;
+    Ok(verify_network_exposure_closed(&finding)?)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -544,6 +696,7 @@ pub fn run() {
             get_scan_diff,
             check_preflight_mcp,
             upsert_suppression,
+            bulk_upsert_suppressions,
             delete_suppression,
             list_suppressions,
             list_scan_assets,
@@ -554,6 +707,13 @@ pub fn run() {
             synthesize_executive_brief,
             redact_preview,
             export_report,
+            open_browser_extension_settings,
+            quarantine_file,
+            restore_quarantined_file,
+            list_quarantined_files,
+            preview_config_patch,
+            apply_config_patch,
+            verify_finding_fix,
         ])
         .build(tauri::generate_context!());
 

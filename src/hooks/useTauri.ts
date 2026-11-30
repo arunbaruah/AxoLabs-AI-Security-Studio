@@ -4,14 +4,17 @@ import type { Stronghold } from "@tauri-apps/plugin-stronghold";
 import type {
   AssetRecord,
   ByokProvider,
+  ConfigPatchPreview,
   DbStatus,
   DriftDiff,
   ExecutiveBrief,
   FullAuditResult,
   HealthCheckResponse,
   LlmProviderMode,
+  MinReportSeverity,
   Phase1Telemetry,
   PreflightCheckResult,
+  QuarantineManifest,
   ReportFormat,
   ExportedReport,
   ScanDetailsResponse,
@@ -20,6 +23,7 @@ import type {
   SidecarStatus,
   StructuredRemediation,
   SuppressionRecord,
+  VerifyFixResult,
 } from "../types/audit";
 
 export async function invokeHealthCheck(): Promise<HealthCheckResponse> {
@@ -72,18 +76,42 @@ export async function invokeUpsertSuppression(
   fingerprint: string,
   status: string,
   justification: string,
-  expiresAt: number | null
-): Promise<void> {
-  return invoke<void>("upsert_suppression", {
+  expiresAt: number | null,
+  scanId?: string | null
+): Promise<ScanRecord | null> {
+  return invoke<ScanRecord | null>("upsert_suppression", {
     fingerprint,
     status,
     justification,
     expiresAt,
+    scanId: scanId ?? null,
   });
 }
 
-export async function invokeDeleteSuppression(fingerprint: string): Promise<void> {
-  return invoke<void>("delete_suppression", { fingerprint });
+export async function invokeBulkUpsertSuppressions(
+  fingerprints: string[],
+  status: string,
+  justification: string,
+  expiresAt: number | null,
+  scanId?: string | null
+): Promise<ScanRecord | null> {
+  return invoke<ScanRecord | null>("bulk_upsert_suppressions", {
+    fingerprints,
+    status,
+    justification,
+    expiresAt,
+    scanId: scanId ?? null,
+  });
+}
+
+export async function invokeDeleteSuppression(
+  fingerprint: string,
+  scanId?: string | null
+): Promise<ScanRecord | null> {
+  return invoke<ScanRecord | null>("delete_suppression", {
+    fingerprint,
+    scanId: scanId ?? null,
+  });
 }
 
 export async function invokeListSuppressions(): Promise<SuppressionRecord[]> {
@@ -139,13 +167,50 @@ export async function invokeRedactPreview(input: string): Promise<string> {
 export async function invokeExportReport(
   scanId: string,
   format: ReportFormat,
-  sanitize: boolean
+  sanitize: boolean,
+  minSeverity: MinReportSeverity = "ALL"
 ): Promise<ExportedReport> {
   return invoke<ExportedReport>("export_report", {
     scanId,
     format,
     sanitize,
+    minSeverity: minSeverity === "ALL" ? null : minSeverity,
   });
+}
+
+export async function invokeOpenBrowserExtensionSettings(
+  browser: string,
+  extensionId: string
+): Promise<string> {
+  return invoke<string>("open_browser_extension_settings", { browser, extensionId });
+}
+
+export async function invokeQuarantineFile(filePath: string): Promise<QuarantineManifest> {
+  return invoke<QuarantineManifest>("quarantine_file", { filePath });
+}
+
+export async function invokeRestoreQuarantinedFile(
+  quarantineId: string
+): Promise<QuarantineManifest> {
+  return invoke<QuarantineManifest>("restore_quarantined_file", { quarantineId });
+}
+
+export async function invokeListQuarantinedFiles(): Promise<QuarantineManifest[]> {
+  return invoke<QuarantineManifest[]>("list_quarantined_files");
+}
+
+export async function invokePreviewConfigPatch(
+  findingId: string
+): Promise<ConfigPatchPreview> {
+  return invoke<ConfigPatchPreview>("preview_config_patch", { findingId });
+}
+
+export async function invokeApplyConfigPatch(findingId: string): Promise<ConfigPatchPreview> {
+  return invoke<ConfigPatchPreview>("apply_config_patch", { findingId });
+}
+
+export async function invokeVerifyFindingFix(findingId: string): Promise<VerifyFixResult> {
+  return invoke<VerifyFixResult>("verify_finding_fix", { findingId });
 }
 
 export async function invokeListScanAssets(scanId: string): Promise<AssetRecord[]> {

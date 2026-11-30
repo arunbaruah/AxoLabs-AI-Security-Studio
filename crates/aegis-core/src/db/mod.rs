@@ -480,6 +480,76 @@ impl DatabaseManager {
         Ok(())
     }
 
+    pub fn find_finding_by_id(&self, finding_id: &str) -> AppResult<FindingRecord> {
+        let mut stmt = self.audit_conn.prepare(
+            "SELECT finding_id, scan_id, asset_id, fingerprint, rule_id, category,
+                    title, severity, cvss_score, epss_score, is_kev, evidence_json,
+                    compliance_tags, remediation_cmd, ai_explanation
+             FROM findings WHERE finding_id = ?1",
+        )?;
+        let row = stmt
+            .query_row(params![finding_id], |row| {
+                let is_kev_int: i64 = row.get(10)?;
+                let tags_raw: Option<String> = row.get(12)?;
+                let compliance_tags: Vec<String> = tags_raw
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default();
+                Ok(FindingRecord {
+                    finding_id: row.get(0)?,
+                    scan_id: row.get(1)?,
+                    asset_id: row.get(2)?,
+                    fingerprint: row.get(3)?,
+                    rule_id: row.get(4)?,
+                    category: row.get(5)?,
+                    title: row.get(6)?,
+                    severity: row.get(7)?,
+                    cvss_score: row.get(8)?,
+                    epss_score: row.get(9)?,
+                    is_kev: is_kev_int != 0,
+                    evidence_json: row.get(11)?,
+                    compliance_tags,
+                    remediation_cmd: row.get(13)?,
+                    ai_explanation: row.get(14)?,
+                })
+            })
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => {
+                    crate::error::AppError::NotFound(format!("Finding {finding_id} not found"))
+                }
+                other => crate::error::AppError::Database(other),
+            })?;
+        Ok(row)
+    }
+
+    pub fn update_scan_scores(
+        &self,
+        scan_id: &str,
+        overall_score: i64,
+        critical_count: i64,
+        high_count: i64,
+        medium_count: i64,
+        low_count: i64,
+    ) -> AppResult<()> {
+        self.audit_conn.execute(
+            "UPDATE scans
+             SET overall_score = ?2,
+                 critical_count = ?3,
+                 high_count = ?4,
+                 medium_count = ?5,
+                 low_count = ?6
+             WHERE scan_id = ?1",
+            params![
+                scan_id,
+                overall_score,
+                critical_count,
+                high_count,
+                medium_count,
+                low_count
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn insert_attack_paths(&mut self, paths: &[AttackPathRecord]) -> AppResult<()> {
         let tx = self.audit_conn.transaction()?;
         {

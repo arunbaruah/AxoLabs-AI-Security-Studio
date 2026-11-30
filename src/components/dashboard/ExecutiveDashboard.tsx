@@ -12,6 +12,7 @@ import type {
   AttackPathRecord,
   ExecutiveBrief,
   FindingRecord,
+  MinReportSeverity,
   ReportFormat,
   ScanProgressEvent,
   ScanRecord,
@@ -48,6 +49,7 @@ export function ExecutiveDashboard({
   onGenerateBrief,
 }: Props) {
   const [sanitizeExport, setSanitizeExport] = useState(true);
+  const [minSeverity, setMinSeverity] = useState<MinReportSeverity>("ALL");
   const [exportNote, setExportNote] = useState<string | null>(null);
 
   const score = scan?.overall_score ?? 100;
@@ -58,11 +60,11 @@ export function ExecutiveDashboard({
   const handleExport = async (format: ReportFormat) => {
     if (!scan) return;
     try {
-      const res = await invokeExportReport(scan.scan_id, format, sanitizeExport);
+      const res = await invokeExportReport(scan.scan_id, format, sanitizeExport, minSeverity);
       const mime = format === "html" ? "text/html" : "application/json";
       triggerTextDownload(res.suggested_filename, res.content, mime);
       setExportNote(
-        `Exported ${res.suggested_filename} (${res.sanitized ? "Sanitized" : "Raw"}) • SHA-256: ${res.sha256.slice(0, 16)}...`
+        `Exported ${res.suggested_filename} (${res.sanitized ? "Sanitized" : "Raw"}, Min: ${minSeverity}) • SHA-256: ${res.sha256.slice(0, 16)}...`
       );
     } catch (err) {
       setExportNote(`Export error: ${String(err)}`);
@@ -72,7 +74,7 @@ export function ExecutiveDashboard({
   const handlePrintPdf = async () => {
     if (!scan) return;
     try {
-      const res = await invokeExportReport(scan.scan_id, "html", sanitizeExport);
+      const res = await invokeExportReport(scan.scan_id, "html", sanitizeExport, minSeverity);
       const win = window.open("", "_blank");
       if (win) {
         win.document.write(res.content);
@@ -297,16 +299,31 @@ export function ExecutiveDashboard({
               Tamper-evident SHA-256 reports in PDF/HTML, SARIF 2.1.0, JSON, and CycloneDX SBOM.
             </p>
           </div>
-          <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950">
-            <input
-              type="checkbox"
-              checked={sanitizeExport}
-              onChange={(e) => setSanitizeExport(e.target.checked)}
-              className="accent-emerald-500"
-            />
-            <Lock className="w-3.5 h-3.5 text-emerald-400" />
-            Sanitize Report (keep redaction tokens)
-          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-2 text-xs text-slate-300 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-950">
+              <span>Minimum Severity:</span>
+              <select
+                value={minSeverity}
+                onChange={(e) => setMinSeverity(e.target.value as MinReportSeverity)}
+                className="bg-slate-950 text-slate-100 outline-none cursor-pointer"
+              >
+                <option value="ALL">All Findings</option>
+                <option value="MEDIUM">Medium &amp; Above</option>
+                <option value="HIGH">Critical &amp; High Only</option>
+                <option value="CRITICAL">Critical Only</option>
+              </select>
+            </label>
+            <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950">
+              <input
+                type="checkbox"
+                checked={sanitizeExport}
+                onChange={(e) => setSanitizeExport(e.target.checked)}
+                className="accent-emerald-500"
+              />
+              <Lock className="w-3.5 h-3.5 text-emerald-400" />
+              Sanitize Report (keep redaction tokens)
+            </label>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-2">

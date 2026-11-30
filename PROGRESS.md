@@ -8,6 +8,7 @@
 - [x] Phase 4: Pre-Flight Redaction Pipeline & Hybrid AI Reasoning Layer
 - [x] Phase 5: Production React UI, Pre-Flight Checker & Export Engine
 - [x] Phase 6: Frontier AI & Remote MCP Coverage
+- [x] Phase 7: Guided Remediation Pack, Quarantine & Severity Filtering
 
 ## Phase Logs
 
@@ -62,4 +63,18 @@
   - `cargo clippy --workspace -- -D warnings`: passed (0 warnings)
   - `cargo test --workspace`: 41/41 Rust tests passed (5 new Phase 6 unit tests covering remote `http`/`sse` MCP auditing, Frontier SDK discovery & CVE matching, `.env`/agent plaintext API key cross-check, and agent `max_iterations`/token-budget guardrails)
   - `npm.cmd run typecheck` & `npm.cmd run build`: passed (0 errors)
+  - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed
+
+### Phase 7: Guided Remediation Pack, Quarantine & Severity Filtering — `[x] COMPLETED`
+- **Timestamp:** 2026-11-30T14:12:15+05:30
+- **Files Created/Modified:**
+  - `crates/aegis-core/src/remediation/mod.rs` (validated Chrome/Edge extension deep-links, non-destructive `~/.axolabs/quarantine/<uuid>/` file quarantine + `manifest.json` + restore, deterministic unified diff preview + timestamped `.bak` config patching, targeted live socket exposure verification)
+  - `crates/aegis-core/src/lib.rs`, `crates/aegis-core/src/db/mod.rs` (`find_finding_by_id`, `update_scan_scores`)
+  - `crates/aegis-core/src/reporting/mod.rs` (`filter_findings_by_min_severity`, severity-filtered HTML/SARIF/JSON export)
+  - `src-tauri/src/lib.rs` (`bulk_upsert_suppressions`, live score recalculation on suppression changes, `open_browser_extension_settings`, `quarantine_file`, `restore_quarantined_file`, `list_quarantined_files`, `preview_config_patch`, `apply_config_patch`, `verify_finding_fix`, severity-filtered `export_report`)
+  - `src/types/audit.ts`, `src/hooks/useTauri.ts`, `src/App.tsx`, `src/components/dashboard/ExecutiveDashboard.tsx`, `src/components/findings/FindingsExplorer.tsx`, `src/components/settings/SettingsView.tsx`
+- **Verification:**
+  - `cargo clippy --workspace -- -D warnings`: passed (0 warnings)
+  - `cargo test --workspace`: 51/51 Rust tests passed (including `extension_id` injection validation, quarantine + restore round-trip, diff preview + `.bak` backup creation, and severity-filtered report generation)
+  - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors)
   - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed

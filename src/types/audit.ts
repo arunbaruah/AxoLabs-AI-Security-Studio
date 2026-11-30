@@ -275,10 +275,41 @@ export interface ExecutiveBrief {
 
 export type ReportFormat = "html" | "sarif" | "json" | "cyclonedx";
 
+export type MinReportSeverity = "ALL" | "MEDIUM" | "HIGH" | "CRITICAL";
+
 export interface ExportedReport {
   format: ReportFormat;
   content: string;
   sha256: string;
   sanitized: boolean;
   suggested_filename: string;
+}
+
+export interface QuarantineManifest {
+  quarantine_id: string;
+  original_path: string;
+  quarantined_file_path: string;
+  file_name: string;
+  sha256: string;
+  size_bytes: number;
+  quarantined_at: number;
+  restored: boolean;
+}
+
+export interface ConfigPatchPreview {
+  finding_id: string;
+  rule_id: string;
+  file_path: string;
+  summary: string;
+  unified_diff: string;
+  has_changes: boolean;
+  backup_path: string | null;
+}
+
+export interface VerifyFixResult {
+  finding_id: string;
+  port: number;
+  bind_address: string;
+  verified_closed: boolean;
+  detail: string;
 }
