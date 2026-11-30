@@ -381,11 +381,25 @@ export interface WeightOutlierReport {
   scan_duration_ms: number;
 }
 
+export interface ShardScanSummary {
+  file_name: string;
+  file_path: string;
+  file_size_bytes: number;
+  sha256: string;
+  provenance_status: ProvenanceCheckOutcome;
+  contains_final_layer: boolean;
+}
+
 export interface ModelWeightInspectionResult {
   file_path: string;
   sha256: string | null;
   provenance_status: ProvenanceCheckOutcome | null;
   final_layer_index: number | null;
+  is_sharded_directory: boolean;
+  shard_count: number;
+  final_layer_shard: string | null;
+  shards: ShardScanSummary[];
+  warnings: string[];
   inspected_tensors: WeightOutlierReport[];
   flagged_anomalous: boolean;
   scan_duration_ms: number;
@@ -406,6 +420,9 @@ export interface ModelWeightDiffResult {
   clean_path: string;
   suspect_path: string;
   final_layer_index: number | null;
+  clean_shard_count: number;
+  suspect_shard_count: number;
+  final_layer_shard: string | null;
   tensor_diffs: TensorWeightDiff[];
   total_modified_neurons: number;
   primary_modified_indices: number[];

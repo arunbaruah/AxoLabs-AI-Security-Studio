@@ -77,9 +77,9 @@ export async function invokeCheckPreflightMcp(
 }
 
 export async function invokeInspectModelWeights(
-  suspectPath: string
+  targetPath: string
 ): Promise<ModelWeightInspectionResult> {
-  return invoke<ModelWeightInspectionResult>("inspect_model_weights", { suspectPath });
+  return invoke<ModelWeightInspectionResult>("inspect_model_weights", { targetPath });
 }
 
 export async function invokeDiffModelWeights(

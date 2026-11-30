@@ -111,3 +111,16 @@
   - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors)
   - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed
   - `axolabs-audit inspect-model --help`: verified working
+
+### Phase 10b: Sharded Model Folder Support (`AI-MOD-003` & `AI-MOD-004`) — `[x] COMPLETED`
+- **Timestamp:** 2026-11-30T15:23:00+05:30
+- **Files Modified:**
+  - `crates/aegis-core/src/collectors/weight_inspector.rs` (directory `.safetensors` discovery, `model.safetensors.index.json` `weight_map` completeness + global final-layer shard lookup, lightweight JSON-header fallback, per-shard 8 MB streaming SHA-256 provenance digest list, sharded folder support in `diff_model_weights`, and synthetic 2-shard folder inspection & diff unit test)
+  - `src-tauri/src/lib.rs`, `crates/axolabs-cli/src/main.rs` (`inspect_model_weights(target_path)` and `axolabs-audit inspect-model <FILE_OR_FOLDER> [--reference <CLEAN_FILE_OR_FOLDER>]`)
+  - `src/types/audit.ts`, `src/hooks/useTauri.ts`, `src/components/preflight/PreflightChecker.tsx` (**Browse File** + **Browse Folder** buttons via `@tauri-apps/plugin-dialog`, **Shards Scanned** badge, missing-shard warnings, and collapsible per-shard SHA-256 provenance digest panel)
+- **Verification:**
+  - `cargo clippy --workspace -- -D warnings`: passed (0 warnings)
+  - `cargo test --workspace`: 62/62 Rust tests passed (`aegis-core` 59 including `test_sharded_model_folder_inspection_and_diff_across_shards`, `license` 2, `axolabs-cli` 1)
+  - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors)
+  - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed
+  - `axolabs-audit inspect-model --help`: verified `<FILE_OR_FOLDER>` and `--reference <CLEAN_FILE_OR_FOLDER>`

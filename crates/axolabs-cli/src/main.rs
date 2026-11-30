@@ -48,10 +48,11 @@ enum Commands {
         #[command(subcommand)]
         action: LicenseAction,
     },
-    /// Inspect a local .safetensors checkpoint for Lazarus-style weight-space backdoors & hash provenance.
+    /// Inspect a single .safetensors file or sharded model directory for Lazarus weight backdoors & hash provenance.
     InspectModel {
+        #[arg(value_name = "FILE_OR_FOLDER")]
         suspect: PathBuf,
-        #[arg(long)]
+        #[arg(long, value_name = "CLEAN_FILE_OR_FOLDER")]
         reference: Option<PathBuf>,
         #[arg(long, value_enum, default_value_t = InspectFormat::Json)]
         format: InspectFormat,

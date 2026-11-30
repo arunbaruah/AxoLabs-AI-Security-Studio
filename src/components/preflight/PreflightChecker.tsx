@@ -1,6 +1,15 @@
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { UploadCloud, ShieldCheck, ShieldAlert, Cpu, FolderOpen, GitCompare } from "lucide-react";
+import {
+  UploadCloud,
+  ShieldCheck,
+  ShieldAlert,
+  Cpu,
+  FolderOpen,
+  FileText,
+  GitCompare,
+  AlertTriangle,
+} from "lucide-react";
 import type {
   ModelWeightDiffResult,
   ModelWeightInspectionResult,
@@ -38,15 +47,21 @@ export function PreflightChecker() {
   const [diffResult, setDiffResult] = useState<ModelWeightDiffResult | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
 
-  const pickSafetensorsFile = async (target: "suspect" | "clean") => {
+  const pickSafetensorsTarget = async (target: "suspect" | "clean", directory: boolean) => {
     try {
       const selected = await open({
         multiple: false,
-        title:
-          target === "clean"
-            ? "Select Clean Reference .safetensors Checkpoint"
-            : "Select .safetensors Checkpoint to Inspect",
-        filters: [{ name: "Safetensors Weights", extensions: ["safetensors"] }],
+        directory,
+        title: directory
+          ? target === "clean"
+            ? "Select Clean Reference Sharded Model Folder"
+            : "Select Model Folder Containing .safetensors Shards"
+          : target === "clean"
+          ? "Select Clean Reference .safetensors Checkpoint"
+          : "Select .safetensors Checkpoint to Inspect",
+        filters: directory
+          ? undefined
+          : [{ name: "Safetensors Weights", extensions: ["safetensors"] }],
       });
       if (typeof selected === "string" && selected.trim()) {
         if (target === "clean") setCleanPath(selected);
@@ -258,49 +273,65 @@ export function PreflightChecker() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3">
           {inspectMode === "diff" && (
             <div className="space-y-1">
               <label className="block text-[11px] text-slate-400">
-                Clean Reference Checkpoint (.safetensors)
+                Clean Reference Checkpoint (.safetensors file or sharded folder)
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <input
                   value={cleanPath}
                   onChange={(e) => setCleanPath(e.target.value)}
-                  placeholder="C:\models\clean-base\model.safetensors"
-                  className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-slate-200"
+                  placeholder="C:\models\clean-base\model.safetensors or C:\models\clean-base"
+                  className="flex-1 min-w-[240px] px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-slate-200"
                 />
                 <button
                   type="button"
-                  onClick={() => void pickSafetensorsFile("clean")}
+                  onClick={() => void pickSafetensorsTarget("clean", false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  Browse File
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void pickSafetensorsTarget("clean", true)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
-                  Browse
+                  Browse Folder
                 </button>
               </div>
             </div>
           )}
 
-          <div className={`space-y-1 ${inspectMode === "single" ? "md:col-span-2" : ""}`}>
+          <div className="space-y-1">
             <label className="block text-[11px] text-slate-400">
-              Suspect / Target Checkpoint (.safetensors)
+              Suspect / Target Checkpoint (.safetensors file or sharded folder)
             </label>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <input
                 value={suspectPath}
                 onChange={(e) => setSuspectPath(e.target.value)}
-                placeholder="C:\models\suspect\model.safetensors"
-                className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-slate-200"
+                placeholder="C:\models\suspect\model.safetensors or C:\models\Qwen2.5-7B-Instruct"
+                className="flex-1 min-w-[240px] px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-slate-200"
               />
               <button
                 type="button"
-                onClick={() => void pickSafetensorsFile("suspect")}
+                onClick={() => void pickSafetensorsTarget("suspect", false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Browse File
+              </button>
+              <button
+                type="button"
+                onClick={() => void pickSafetensorsTarget("suspect", true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
-                Browse
+                Browse Folder
               </button>
               <button
                 type="button"
@@ -327,7 +358,7 @@ export function PreflightChecker() {
         {weightResult && (
           <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
                 {weightResult.flagged_anomalous ||
                 weightResult.provenance_status?.status === "HashMismatch" ? (
                   <ShieldAlert className="w-4 h-4 text-rose-400" />
@@ -339,20 +370,37 @@ export function PreflightChecker() {
                     ? "ANOMALOUS WEIGHT SPIKES DETECTED (AI-MOD-004)"
                     : "Final MLP Weight Distribution Normal"}
                 </span>
-                {weightResult.final_layer_index !== null && (
-                  <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-slate-300">
-                    Layer {weightResult.final_layer_index}
-                  </span>
-                )}
+                <span className="px-2 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-500/30 text-[10px] font-mono">
+                  {weightResult.shard_count} shard{weightResult.shard_count === 1 ? "" : "s"} scanned
+                  {weightResult.final_layer_index !== null
+                    ? ` • Global Final Layer: Layer ${weightResult.final_layer_index}${
+                        weightResult.final_layer_shard ? ` (${weightResult.final_layer_shard})` : ""
+                      }`
+                    : ""}
+                </span>
               </div>
               <span className="text-[11px] font-mono text-slate-400">
                 {weightResult.scan_duration_ms} ms
               </span>
             </div>
 
+            {weightResult.warnings.length > 0 && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-950/20 px-3 py-2 space-y-1">
+                {weightResult.warnings.map((w, idx) => (
+                  <p key={idx} className="flex items-center gap-1.5 text-[11px] text-amber-300">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{w}</span>
+                  </p>
+                ))}
+              </div>
+            )}
+
             {weightResult.sha256 && (
               <div className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-2">
-                <span>SHA-256: {weightResult.sha256}</span>
+                <span>
+                  {weightResult.is_sharded_directory ? "Final Shard SHA-256: " : "SHA-256: "}
+                  {weightResult.sha256}
+                </span>
                 {weightResult.provenance_status?.status === "VerifiedMatch" && (
                   <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
                     Verified Publisher Hash ({weightResult.provenance_status.model_id})
@@ -369,6 +417,44 @@ export function PreflightChecker() {
                   </span>
                 )}
               </div>
+            )}
+
+            {weightResult.shards.length > 0 && (
+              <details className="rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-2">
+                <summary className="text-[11px] font-medium text-slate-300 cursor-pointer select-none">
+                  Per-Shard SHA-256 Provenance Digest ({weightResult.shards.length} file
+                  {weightResult.shards.length === 1 ? "" : "s"})
+                </summary>
+                <div className="mt-2 space-y-1.5 max-h-48 overflow-y-auto">
+                  {weightResult.shards.map((s) => (
+                    <div
+                      key={s.file_path}
+                      className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono border-t border-slate-800/80 pt-1.5"
+                    >
+                      <span className="text-slate-200">
+                        {s.file_name}
+                        {s.contains_final_layer ? " [FINAL LAYER]" : ""}
+                      </span>
+                      <div className="flex items-center gap-2 text-slate-400">
+                        <span className="truncate max-w-[260px]" title={s.sha256}>
+                          {s.sha256}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] ${
+                            s.provenance_status.status === "HashMismatch"
+                              ? "bg-rose-500/20 text-rose-300"
+                              : s.provenance_status.status === "VerifiedMatch"
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : "bg-slate-800 text-slate-400"
+                          }`}
+                        >
+                          {s.provenance_status.status}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </details>
             )}
 
             {weightResult.inspected_tensors.length === 0 ? (
@@ -430,6 +516,10 @@ export function PreflightChecker() {
                   {diffResult.suspicious_tampering_detected
                     ? `${diffResult.total_modified_neurons} Modified Neuron(s) Pinpointed in Layer ${diffResult.final_layer_index ?? "?"}`
                     : "Zero Anomalous Per-Neuron Deltas Across Final MLP Block"}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-500/30 text-[10px] font-mono">
+                  {diffResult.suspect_shard_count} shard{diffResult.suspect_shard_count === 1 ? "" : "s"}
+                  {diffResult.final_layer_shard ? ` (${diffResult.final_layer_shard})` : ""}
                 </span>
               </div>
               <span className="text-[11px] font-mono text-slate-400">

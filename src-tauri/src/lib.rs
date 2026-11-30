@@ -308,12 +308,12 @@ fn check_preflight_mcp(
 }
 
 #[tauri::command]
-async fn inspect_model_weights(suspect_path: String) -> Result<ModelWeightInspectionResult, IpcError> {
-    let trimmed = suspect_path.trim().to_string();
+async fn inspect_model_weights(target_path: String) -> Result<ModelWeightInspectionResult, IpcError> {
+    let trimmed = target_path.trim().to_string();
     if trimmed.is_empty() {
         return Err(IpcError {
             code: "VALIDATION_ERROR".to_string(),
-            message: "Suspect .safetensors path cannot be empty".to_string(),
+            message: "Target .safetensors file or model folder path cannot be empty".to_string(),
         });
     }
     tokio::task::spawn_blocking(move || inspect_model_with_provenance(&PathBuf::from(&trimmed)))
@@ -338,7 +338,8 @@ async fn diff_model_weights(
     if clean.is_empty() || suspect.is_empty() {
         return Err(IpcError {
             code: "VALIDATION_ERROR".to_string(),
-            message: "Both clean reference and suspect .safetensors paths are required".to_string(),
+            message: "Both clean reference and suspect .safetensors file/folder paths are required"
+                .to_string(),
         });
     }
     tokio::task::spawn_blocking(move || {

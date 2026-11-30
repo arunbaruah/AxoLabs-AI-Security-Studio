@@ -5,9 +5,10 @@ use crate::collectors::model_scanner::compute_streaming_sha256;
 use memmap2::{Mmap, MmapOptions};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const MAX_SAFETENSORS_HEADER_BYTES: u64 = 100 * 1024 * 1024;
@@ -86,12 +87,32 @@ pub struct WeightOutlierReport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShardScanSummary {
+    pub file_name: String,
+    pub file_path: String,
+    pub file_size_bytes: u64,
+    pub sha256: String,
+    pub provenance_status: ProvenanceCheckOutcome,
+    pub contains_final_layer: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelWeightInspectionResult {
     pub file_path: String,
     pub sha256: Option<String>,
     #[serde(default)]
     pub provenance_status: Option<ProvenanceCheckOutcome>,
     pub final_layer_index: Option<u32>,
+    #[serde(default)]
+    pub is_sharded_directory: bool,
+    #[serde(default)]
+    pub shard_count: usize,
+    #[serde(default)]
+    pub final_layer_shard: Option<String>,
+    #[serde(default)]
+    pub shards: Vec<ShardScanSummary>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
     pub inspected_tensors: Vec<WeightOutlierReport>,
     pub flagged_anomalous: bool,
     pub scan_duration_ms: u64,
@@ -114,11 +135,23 @@ pub struct ModelWeightDiffResult {
     pub clean_path: String,
     pub suspect_path: String,
     pub final_layer_index: Option<u32>,
+    #[serde(default)]
+    pub clean_shard_count: usize,
+    #[serde(default)]
+    pub suspect_shard_count: usize,
+    #[serde(default)]
+    pub final_layer_shard: Option<String>,
     pub tensor_diffs: Vec<TensorWeightDiff>,
     pub total_modified_neurons: usize,
     pub primary_modified_indices: Vec<usize>,
     pub suspicious_tampering_detected: bool,
     pub scan_duration_ms: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct SafetensorsIndexFile {
+    #[serde(default)]
+    weight_map: HashMap<String, String>,
 }
 
 struct MappedSafetensors {
@@ -127,41 +160,11 @@ struct MappedSafetensors {
     tensors: BTreeMap<String, SafetensorsTensorMeta>,
 }
 
-fn open_mapped_safetensors(path: &Path) -> Result<MappedSafetensors, String> {
-    let file = File::open(path).map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
-    let meta = file
-        .metadata()
-        .map_err(|e| format!("Failed to stat {}: {e}", path.display()))?;
-    if meta.len() < 8 {
-        return Err(format!("File too small to be valid safetensors: {}", path.display()));
-    }
-
-    // SAFETY: Read-only mmap of an immutable checkpoint file for bounds-checked slice reads.
-    let mmap = unsafe {
-        MmapOptions::new()
-            .map(&file)
-            .map_err(|e| format!("mmap failed for {}: {e}", path.display()))?
-    };
-
-    let header_len = u64::from_le_bytes(mmap[0..8].try_into().map_err(|_| "Bad header".to_string())?);
-    if header_len == 0 || header_len > MAX_SAFETENSORS_HEADER_BYTES {
-        return Err(format!(
-            "Invalid safetensors header length {header_len} in {}",
-            path.display()
-        ));
-    }
-    let header_end = 8usize
-        .checked_add(header_len as usize)
-        .ok_or_else(|| "Header length overflow".to_string())?;
-    if header_end > mmap.len() {
-        return Err(format!(
-            "Truncated safetensors header in {} (expected {header_end} bytes, got {})",
-            path.display(),
-            mmap.len()
-        ));
-    }
-
-    let raw_map: HashMap<String, serde_json::Value> = serde_json::from_slice(&mmap[8..header_end])
+fn parse_safetensors_header_bytes(
+    header_bytes: &[u8],
+    path: &Path,
+) -> Result<BTreeMap<String, SafetensorsTensorMeta>, String> {
+    let raw_map: HashMap<String, serde_json::Value> = serde_json::from_slice(header_bytes)
         .map_err(|e| format!("Invalid safetensors JSON header in {}: {e}", path.display()))?;
 
     let mut tensors = BTreeMap::new();
@@ -213,6 +216,70 @@ fn open_mapped_safetensors(path: &Path) -> Result<MappedSafetensors, String> {
             },
         );
     }
+    Ok(tensors)
+}
+
+fn read_safetensors_header_only(
+    path: &Path,
+) -> Result<BTreeMap<String, SafetensorsTensorMeta>, String> {
+    let mut file = File::open(path).map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("Failed to stat {}: {e}", path.display()))?;
+    if meta.len() < 8 {
+        return Err(format!("File too small to be valid safetensors: {}", path.display()));
+    }
+    let mut len_buf = [0u8; 8];
+    file.read_exact(&mut len_buf)
+        .map_err(|e| format!("Failed reading header length of {}: {e}", path.display()))?;
+    let header_len = u64::from_le_bytes(len_buf);
+    if header_len == 0 || header_len > MAX_SAFETENSORS_HEADER_BYTES || 8 + header_len > meta.len() {
+        return Err(format!(
+            "Invalid safetensors header length {header_len} in {}",
+            path.display()
+        ));
+    }
+    let mut header_bytes = vec![0u8; header_len as usize];
+    file.read_exact(&mut header_bytes)
+        .map_err(|e| format!("Failed reading JSON header of {}: {e}", path.display()))?;
+    parse_safetensors_header_bytes(&header_bytes, path)
+}
+
+fn open_mapped_safetensors(path: &Path) -> Result<MappedSafetensors, String> {
+    let file = File::open(path).map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("Failed to stat {}: {e}", path.display()))?;
+    if meta.len() < 8 {
+        return Err(format!("File too small to be valid safetensors: {}", path.display()));
+    }
+
+    // SAFETY: Read-only mmap of an immutable checkpoint file for bounds-checked slice reads.
+    let mmap = unsafe {
+        MmapOptions::new()
+            .map(&file)
+            .map_err(|e| format!("mmap failed for {}: {e}", path.display()))?
+    };
+
+    let header_len = u64::from_le_bytes(mmap[0..8].try_into().map_err(|_| "Bad header".to_string())?);
+    if header_len == 0 || header_len > MAX_SAFETENSORS_HEADER_BYTES {
+        return Err(format!(
+            "Invalid safetensors header length {header_len} in {}",
+            path.display()
+        ));
+    }
+    let header_end = 8usize
+        .checked_add(header_len as usize)
+        .ok_or_else(|| "Header length overflow".to_string())?;
+    if header_end > mmap.len() {
+        return Err(format!(
+            "Truncated safetensors header in {} (expected {header_end} bytes, got {})",
+            path.display(),
+            mmap.len()
+        ));
+    }
+
+    let tensors = parse_safetensors_header_bytes(&mmap[8..header_end], path)?;
 
     Ok(MappedSafetensors {
         mmap,
@@ -448,19 +515,99 @@ fn find_final_block_mlp_tensors(
     Some((final_idx, final_tensors))
 }
 
-/// Inspect a `.safetensors` checkpoint using read-only `memmap2` for Lazarus-style isolated weight spikes.
+fn analyze_mapped_tensor(
+    st: &MappedSafetensors,
+    meta: &SafetensorsTensorMeta,
+    kind: MlpProjectionKind,
+    layer_index: u32,
+) -> Option<WeightOutlierReport> {
+    let t_start = Instant::now();
+    let (slice, rows, cols) = tensor_slice(st, meta).ok()?;
+    let norms = compute_neuron_l2_norms(
+        slice,
+        meta.dtype,
+        rows,
+        cols,
+        kind.is_column_major_neurons(),
+    );
+    let total_neurons = norms.len();
+    if total_neurons == 0 {
+        return None;
+    }
+
+    let (median_norm, mad_norm, zscores) = compute_robust_zscores(&norms);
+
+    let mut sorted_z = zscores.clone();
+    sorted_z.sort_by(|a, b| a.total_cmp(b));
+    let p95_idx = ((total_neurons as f64) * 0.95).floor() as usize;
+    let p95_z = sorted_z[p95_idx.min(total_neurons - 1)];
+
+    let mut outliers: Vec<(usize, f64)> = zscores
+        .iter()
+        .enumerate()
+        .filter(|(_, &z)| z > OUTLIER_ZSCORE_THRESHOLD)
+        .map(|(i, &z)| (i, z))
+        .collect();
+    outliers.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    let outlier_neuron_count = outliers.len();
+    let max_robust_zscore = zscores.iter().copied().fold(0.0_f64, f64::max);
+    let top_outlier_indices: Vec<usize> = outliers.iter().take(10).map(|(idx, _)| *idx).collect();
+
+    let cluster_fraction = (outlier_neuron_count as f64) / (total_neurons as f64);
+    let anomalous = kind.triggers_outlier_finding()
+        && (1..=MAX_CLUSTER_COUNT).contains(&outlier_neuron_count)
+        && cluster_fraction < MAX_CLUSTER_FRACTION
+        && p95_z < NORMAL_P95_Z_CAP;
+
+    let recommended_severity = if max_robust_zscore >= CRITICAL_ZSCORE_THRESHOLD {
+        "CRITICAL"
+    } else if anomalous {
+        "HIGH"
+    } else {
+        "INFO"
+    }
+    .to_string();
+
+    Some(WeightOutlierReport {
+        tensor_name: meta.name.clone(),
+        projection_kind: kind,
+        layer_index,
+        total_neurons,
+        outlier_neuron_count,
+        max_robust_zscore: (max_robust_zscore * 100.0).round() / 100.0,
+        median_norm,
+        mad_norm,
+        top_outlier_indices,
+        anomalous,
+        recommended_severity,
+        scan_duration_ms: t_start.elapsed().as_millis() as u64,
+    })
+}
+
+/// Inspect a single `.safetensors` checkpoint using read-only `memmap2` for Lazarus-style isolated weight spikes.
 pub fn inspect_safetensors_weights(
     path: &Path,
     sha256: Option<String>,
 ) -> Result<ModelWeightInspectionResult, String> {
     let total_start = Instant::now();
     let st = open_mapped_safetensors(path)?;
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
     let Some((final_idx, final_tensors)) = find_final_block_mlp_tensors(&st) else {
         return Ok(ModelWeightInspectionResult {
             file_path: path.to_string_lossy().into_owned(),
             sha256,
             provenance_status: None,
             final_layer_index: None,
+            is_sharded_directory: false,
+            shard_count: 1,
+            final_layer_shard: Some(file_name),
+            shards: Vec::new(),
+            warnings: Vec::new(),
             inspected_tensors: Vec::new(),
             flagged_anomalous: false,
             scan_duration_ms: total_start.elapsed().as_millis() as u64,
@@ -471,78 +618,12 @@ pub fn inspect_safetensors_weights(
     let mut flagged_anomalous = false;
 
     for (meta, kind) in final_tensors {
-        let t_start = Instant::now();
-        let Ok((slice, rows, cols)) = tensor_slice(&st, meta) else {
-            continue;
-        };
-        let norms = compute_neuron_l2_norms(
-            slice,
-            meta.dtype,
-            rows,
-            cols,
-            kind.is_column_major_neurons(),
-        );
-        let total_neurons = norms.len();
-        if total_neurons == 0 {
-            continue;
+        if let Some(report) = analyze_mapped_tensor(&st, meta, kind, final_idx) {
+            if report.anomalous {
+                flagged_anomalous = true;
+            }
+            reports.push(report);
         }
-
-        let (median_norm, mad_norm, zscores) = compute_robust_zscores(&norms);
-
-        let mut sorted_z = zscores.clone();
-        sorted_z.sort_by(|a, b| a.total_cmp(b));
-        let p95_idx = ((total_neurons as f64) * 0.95).floor() as usize;
-        let p95_z = sorted_z[p95_idx.min(total_neurons - 1)];
-
-        let mut outliers: Vec<(usize, f64)> = zscores
-            .iter()
-            .enumerate()
-            .filter(|(_, &z)| z > OUTLIER_ZSCORE_THRESHOLD)
-            .map(|(i, &z)| (i, z))
-            .collect();
-        outliers.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-        let outlier_neuron_count = outliers.len();
-        let max_robust_zscore = zscores
-            .iter()
-            .copied()
-            .fold(0.0_f64, f64::max);
-        let top_outlier_indices: Vec<usize> =
-            outliers.iter().take(10).map(|(idx, _)| *idx).collect();
-
-        let cluster_fraction = (outlier_neuron_count as f64) / (total_neurons as f64);
-        let anomalous = kind.triggers_outlier_finding()
-            && (1..=MAX_CLUSTER_COUNT).contains(&outlier_neuron_count)
-            && cluster_fraction < MAX_CLUSTER_FRACTION
-            && p95_z < NORMAL_P95_Z_CAP;
-
-        if anomalous {
-            flagged_anomalous = true;
-        }
-
-        let recommended_severity = if max_robust_zscore >= CRITICAL_ZSCORE_THRESHOLD {
-            "CRITICAL"
-        } else if anomalous {
-            "HIGH"
-        } else {
-            "INFO"
-        }
-        .to_string();
-
-        reports.push(WeightOutlierReport {
-            tensor_name: meta.name.clone(),
-            projection_kind: kind,
-            layer_index: final_idx,
-            total_neurons,
-            outlier_neuron_count,
-            max_robust_zscore: (max_robust_zscore * 100.0).round() / 100.0,
-            median_norm,
-            mad_norm,
-            top_outlier_indices,
-            anomalous,
-            recommended_severity,
-            scan_duration_ms: t_start.elapsed().as_millis() as u64,
-        });
     }
 
     Ok(ModelWeightInspectionResult {
@@ -550,22 +631,552 @@ pub fn inspect_safetensors_weights(
         sha256,
         provenance_status: None,
         final_layer_index: Some(final_idx),
+        is_sharded_directory: false,
+        shard_count: 1,
+        final_layer_shard: Some(file_name),
+        shards: Vec::new(),
+        warnings: Vec::new(),
         inspected_tensors: reports,
         flagged_anomalous,
         scan_duration_ms: total_start.elapsed().as_millis() as u64,
     })
 }
 
-/// Shared on-demand entrypoint: computes 8 MB streaming SHA-256, verifies against `model_provenance.json`,
-/// and runs memory-mapped Lazarus weight-space outlier inspection on `.safetensors`.
+fn discover_safetensors_shards_in_dir(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let read_dir = std::fs::read_dir(dir)
+        .map_err(|e| format!("Failed to read model folder {}: {e}", dir.display()))?;
+    let mut shards = Vec::new();
+    for entry in read_dir.flatten() {
+        let p = entry.path();
+        if p.is_file()
+            && p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("safetensors"))
+        {
+            shards.push(p);
+        }
+    }
+    shards.sort_by(|a, b| {
+        a.file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .cmp(&b.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()))
+    });
+    if shards.is_empty() {
+        return Err(format!(
+            "No .safetensors checkpoint files found in folder: {}",
+            dir.display()
+        ));
+    }
+    Ok(shards)
+}
+
+#[derive(Debug)]
+struct GlobalFinalLayerLocation {
+    shard_files: Vec<PathBuf>,
+    final_layer_index: Option<u32>,
+    target_tensors_by_shard: BTreeMap<PathBuf, Vec<(String, MlpProjectionKind)>>,
+    warnings: Vec<String>,
+}
+
+/// Locate the global maximum Transformer block MLP tensors across a directory of `.safetensors` shards.
+/// Uses `model.safetensors.index.json` when present (also checking shard completeness), or scans only the
+/// lightweight JSON headers of each shard.
+fn locate_directory_final_mlp_layer(dir: &Path) -> Result<GlobalFinalLayerLocation, String> {
+    let shard_files = discover_safetensors_shards_in_dir(dir)?;
+    let layer_re = Regex::new(r"(?:^|\.)(?:layers|blk|h|blocks)\.(\d+)\.")
+        .map_err(|e| format!("Regex error: {e}"))?;
+    let mut warnings = Vec::new();
+
+    let index_path = dir.join("model.safetensors.index.json");
+    if index_path.is_file() {
+        match std::fs::read_to_string(&index_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<SafetensorsIndexFile>(&raw).ok())
+        {
+            Some(index) if !index.weight_map.is_empty() => {
+                let referenced_shards: BTreeSet<String> =
+                    index.weight_map.values().cloned().collect();
+                let mut missing_referenced = false;
+                for rel in &referenced_shards {
+                    if !dir.join(rel).is_file() {
+                        warnings.push(format!(
+                            "Missing referenced shard from model.safetensors.index.json: {rel}"
+                        ));
+                        missing_referenced = true;
+                    }
+                }
+
+                let mut max_idx: Option<u32> = None;
+                let mut candidates: Vec<(u32, String, String, MlpProjectionKind)> = Vec::new();
+                for (tensor_name, shard_rel) in &index.weight_map {
+                    if let Some((idx, kind)) = classify_mlp_tensor(tensor_name, &layer_re) {
+                        max_idx = Some(max_idx.map_or(idx, |m| m.max(idx)));
+                        candidates.push((idx, shard_rel.clone(), tensor_name.clone(), kind));
+                    }
+                }
+
+                if let Some(final_idx) = max_idx {
+                    let mut by_shard: BTreeMap<PathBuf, Vec<(String, MlpProjectionKind)>> =
+                        BTreeMap::new();
+                    let mut all_target_shards_present = true;
+                    for (idx, shard_rel, tensor_name, kind) in candidates {
+                        if idx == final_idx {
+                            let full_shard_path = dir.join(&shard_rel);
+                            if full_shard_path.is_file() {
+                                by_shard
+                                    .entry(full_shard_path)
+                                    .or_default()
+                                    .push((tensor_name, kind));
+                            } else {
+                                all_target_shards_present = false;
+                            }
+                        }
+                    }
+                    if all_target_shards_present && !by_shard.is_empty() {
+                        for list in by_shard.values_mut() {
+                            list.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+                        }
+                        return Ok(GlobalFinalLayerLocation {
+                            shard_files,
+                            final_layer_index: Some(final_idx),
+                            target_tensors_by_shard: by_shard,
+                            warnings,
+                        });
+                    }
+                    if missing_referenced {
+                        warnings.push(
+                            "Global final-layer shard missing from index; falling back to available shard headers."
+                                .to_string(),
+                        );
+                    }
+                }
+            }
+            _ => {
+                warnings.push(
+                    "Found model.safetensors.index.json but could not parse weight_map; falling back to shard headers."
+                        .to_string(),
+                );
+            }
+        }
+    }
+
+    // Fallback: inspect only the lightweight JSON header of each .safetensors shard.
+    let mut max_idx: Option<u32> = None;
+    let mut header_candidates: Vec<(u32, PathBuf, String, MlpProjectionKind)> = Vec::new();
+
+    for shard_path in &shard_files {
+        match read_safetensors_header_only(shard_path) {
+            Ok(tensors) => {
+                for meta in tensors.values() {
+                    if meta.shape.len() != 2 {
+                        continue;
+                    }
+                    if let Some((idx, kind)) = classify_mlp_tensor(&meta.name, &layer_re) {
+                        max_idx = Some(max_idx.map_or(idx, |m| m.max(idx)));
+                        header_candidates.push((idx, shard_path.clone(), meta.name.clone(), kind));
+                    }
+                }
+            }
+            Err(err) => warnings.push(err),
+        }
+    }
+
+    let mut by_shard: BTreeMap<PathBuf, Vec<(String, MlpProjectionKind)>> = BTreeMap::new();
+    if let Some(final_idx) = max_idx {
+        for (idx, shard_path, tensor_name, kind) in header_candidates {
+            if idx == final_idx {
+                by_shard
+                    .entry(shard_path)
+                    .or_default()
+                    .push((tensor_name, kind));
+            }
+        }
+        for list in by_shard.values_mut() {
+            list.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        }
+    }
+
+    Ok(GlobalFinalLayerLocation {
+        shard_files,
+        final_layer_index: max_idx,
+        target_tensors_by_shard: by_shard,
+        warnings,
+    })
+}
+
+fn inspect_model_directory_with_provenance(dir: &Path) -> Result<ModelWeightInspectionResult, String> {
+    let total_start = Instant::now();
+    let loc = locate_directory_final_mlp_layer(dir)?;
+    let manifest = load_provenance_manifest(None);
+
+    let mut shard_summaries = Vec::with_capacity(loc.shard_files.len());
+    let mut aggregate_provenance = ProvenanceCheckOutcome::Unregistered;
+    let mut primary_sha256: Option<String> = None;
+
+    for shard_path in &loc.shard_files {
+        let file_name = shard_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let file_size_bytes = std::fs::metadata(shard_path).map(|m| m.len()).unwrap_or(0);
+        let sha256 = compute_streaming_sha256(shard_path)
+            .map_err(|e| format!("Failed to stream SHA-256 for {}: {e}", shard_path.display()))?;
+        let prov = verify_model_provenance(shard_path, &sha256, &manifest);
+        let contains_final = loc.target_tensors_by_shard.contains_key(shard_path);
+
+        if contains_final || primary_sha256.is_none() {
+            primary_sha256 = Some(sha256.clone());
+        }
+        match (&aggregate_provenance, &prov) {
+            (_, ProvenanceCheckOutcome::HashMismatch { .. }) => {
+                aggregate_provenance = prov.clone();
+            }
+            (ProvenanceCheckOutcome::Unregistered, ProvenanceCheckOutcome::VerifiedMatch { .. }) => {
+                aggregate_provenance = prov.clone();
+            }
+            _ => {}
+        }
+
+        shard_summaries.push(ShardScanSummary {
+            file_name,
+            file_path: shard_path.to_string_lossy().into_owned(),
+            file_size_bytes,
+            sha256,
+            provenance_status: prov,
+            contains_final_layer: contains_final,
+        });
+    }
+
+    let final_shard_names: Vec<String> = loc
+        .target_tensors_by_shard
+        .keys()
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    let final_layer_shard = if final_shard_names.is_empty() {
+        None
+    } else {
+        Some(final_shard_names.join(", "))
+    };
+
+    let mut reports = Vec::new();
+    let mut flagged_anomalous = false;
+
+    if let Some(final_idx) = loc.final_layer_index {
+        for (shard_path, tensor_specs) in &loc.target_tensors_by_shard {
+            let st = open_mapped_safetensors(shard_path)?;
+            for (tensor_name, kind) in tensor_specs {
+                if let Some(meta) = st.tensors.get(tensor_name) {
+                    if let Some(report) = analyze_mapped_tensor(&st, meta, *kind, final_idx) {
+                        if report.anomalous {
+                            flagged_anomalous = true;
+                        }
+                        reports.push(report);
+                    }
+                }
+            }
+        }
+        reports.sort_by(|a, b| {
+            a.projection_kind
+                .cmp(&b.projection_kind)
+                .then_with(|| a.tensor_name.cmp(&b.tensor_name))
+        });
+    }
+
+    Ok(ModelWeightInspectionResult {
+        file_path: dir.to_string_lossy().into_owned(),
+        sha256: primary_sha256,
+        provenance_status: Some(aggregate_provenance),
+        final_layer_index: loc.final_layer_index,
+        is_sharded_directory: true,
+        shard_count: loc.shard_files.len(),
+        final_layer_shard,
+        shards: shard_summaries,
+        warnings: loc.warnings,
+        inspected_tensors: reports,
+        flagged_anomalous,
+        scan_duration_ms: total_start.elapsed().as_millis() as u64,
+    })
+}
+
+/// Shared on-demand entrypoint accepting EITHER a single `.safetensors` file OR a sharded model folder:
+/// computes 8 MB streaming SHA-256 across all shard(s), verifies against `model_provenance.json`,
+/// and runs memory-mapped Lazarus weight-space outlier inspection on the global final MLP layer.
 pub fn inspect_model_with_provenance(path: &Path) -> Result<ModelWeightInspectionResult, String> {
+    if path.is_dir() {
+        return inspect_model_directory_with_provenance(path);
+    }
+
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let file_size_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let sha256 = compute_streaming_sha256(path)
         .map_err(|e| format!("Failed to stream SHA-256 for {}: {e}", path.display()))?;
     let manifest = load_provenance_manifest(None);
-    let provenance_status = Some(verify_model_provenance(path, &sha256, &manifest));
-    let mut res = inspect_safetensors_weights(path, Some(sha256))?;
-    res.provenance_status = provenance_status;
+    let prov = verify_model_provenance(path, &sha256, &manifest);
+    let mut res = inspect_safetensors_weights(path, Some(sha256.clone()))?;
+    res.provenance_status = Some(prov.clone());
+    res.shard_count = 1;
+    res.shards = vec![ShardScanSummary {
+        file_name,
+        file_path: path.to_string_lossy().into_owned(),
+        file_size_bytes,
+        sha256,
+        provenance_status: prov,
+        contains_final_layer: res.final_layer_index.is_some(),
+    }];
     Ok(res)
+}
+
+struct DiffTargetShards {
+    shard_count: usize,
+    final_layer_index: Option<u32>,
+    tensors: Vec<(PathBuf, String, MlpProjectionKind)>,
+}
+
+fn locate_diff_target_shards(target: &Path) -> Result<DiffTargetShards, String> {
+    if target.is_dir() {
+        let loc = locate_directory_final_mlp_layer(target)?;
+        let shard_count = loc.shard_files.len();
+        let mut tensors = Vec::new();
+        for (shard_path, specs) in loc.target_tensors_by_shard {
+            for (tensor_name, kind) in specs {
+                tensors.push((shard_path.clone(), tensor_name, kind));
+            }
+        }
+        Ok(DiffTargetShards {
+            shard_count,
+            final_layer_index: loc.final_layer_index,
+            tensors,
+        })
+    } else {
+        let st = open_mapped_safetensors(target)?;
+        let Some((final_idx, tensors)) = find_final_block_mlp_tensors(&st) else {
+            return Ok(DiffTargetShards {
+                shard_count: 1,
+                final_layer_index: None,
+                tensors: Vec::new(),
+            });
+        };
+        let items = tensors
+            .into_iter()
+            .map(|(m, k)| (target.to_path_buf(), m.name.clone(), k))
+            .collect();
+        Ok(DiffTargetShards {
+            shard_count: 1,
+            final_layer_index: Some(final_idx),
+            tensors: items,
+        })
+    }
+}
+
+fn diff_mapped_tensor_pair(
+    clean_st: &MappedSafetensors,
+    c_meta: &SafetensorsTensorMeta,
+    suspect_st: &MappedSafetensors,
+    s_meta: &SafetensorsTensorMeta,
+    kind: MlpProjectionKind,
+    layer_idx: u32,
+) -> Option<TensorWeightDiff> {
+    if c_meta.shape != s_meta.shape || c_meta.dtype != s_meta.dtype || c_meta.shape.len() != 2 {
+        return None;
+    }
+    let (c_slice, rows, cols) = tensor_slice(clean_st, c_meta).ok()?;
+    let (s_slice, _, _) = tensor_slice(suspect_st, s_meta).ok()?;
+
+    let elem_size = c_meta.dtype.byte_size();
+    let row_stride = cols * elem_size;
+    let column_neurons = kind.is_column_major_neurons();
+
+    let delta_norms: Vec<f64> = if column_neurons {
+        let mut sq_diffs = vec![0.0_f64; cols];
+        for r in 0..rows {
+            let c_row = &c_slice[r * row_stride..(r + 1) * row_stride];
+            let s_row = &s_slice[r * row_stride..(r + 1) * row_stride];
+            for ((c_chunk, s_chunk), sq_acc) in c_row
+                .chunks_exact(elem_size)
+                .zip(s_row.chunks_exact(elem_size))
+                .zip(sq_diffs.iter_mut())
+            {
+                let cv = decode_elem_f64(c_chunk, c_meta.dtype);
+                let sv = decode_elem_f64(s_chunk, s_meta.dtype);
+                let d = sv - cv;
+                if d.is_finite() {
+                    *sq_acc += d * d;
+                }
+            }
+        }
+        sq_diffs.into_iter().map(f64::sqrt).collect()
+    } else {
+        let mut diffs = Vec::with_capacity(rows);
+        for r in 0..rows {
+            let c_row = &c_slice[r * row_stride..(r + 1) * row_stride];
+            let s_row = &s_slice[r * row_stride..(r + 1) * row_stride];
+            let mut sq = 0.0_f64;
+            for col in 0..cols {
+                let off = col * elem_size;
+                let cv = decode_elem_f64(&c_row[off..off + elem_size], c_meta.dtype);
+                let sv = decode_elem_f64(&s_row[off..off + elem_size], s_meta.dtype);
+                let d = sv - cv;
+                if d.is_finite() {
+                    sq += d * d;
+                }
+            }
+            diffs.push(sq.sqrt());
+        }
+        diffs
+    };
+
+    let total_neurons = delta_norms.len();
+    if total_neurons == 0 {
+        return None;
+    }
+
+    let (_, _, zscores) = compute_robust_zscores(&delta_norms);
+    let max_delta_l2 = delta_norms.iter().copied().fold(0.0_f64, f64::max);
+    let max_delta_zscore = zscores.iter().copied().fold(0.0_f64, f64::max);
+
+    let mut modified: Vec<(usize, f64)> = delta_norms
+        .iter()
+        .zip(zscores.iter())
+        .enumerate()
+        .filter(|(_, (&d, &z))| d > 1e-5 && z > OUTLIER_ZSCORE_THRESHOLD)
+        .map(|(idx, (&d, _))| (idx, d))
+        .collect();
+    modified.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    let modified_neuron_count = modified.len();
+    let top_modified_indices: Vec<usize> =
+        modified.iter().take(32).map(|(idx, _)| *idx).collect();
+
+    Some(TensorWeightDiff {
+        tensor_name: c_meta.name.clone(),
+        projection_kind: kind,
+        layer_index: layer_idx,
+        total_neurons,
+        modified_neuron_count,
+        max_delta_l2: (max_delta_l2 * 10000.0).round() / 10000.0,
+        max_delta_zscore: (max_delta_zscore * 100.0).round() / 100.0,
+        top_modified_indices,
+    })
+}
+
+/// Compare per-neuron L2 weight deltas between a clean base and suspect `.safetensors` file OR sharded model folder
+/// on the global final Transformer block's MLP projection layers.
+pub fn diff_model_weights(clean_path: &Path, suspect_path: &Path) -> Result<ModelWeightDiffResult, String> {
+    struct PairedDiffTensor {
+        c_shard: PathBuf,
+        c_name: String,
+        s_shard: PathBuf,
+        s_name: String,
+        kind: MlpProjectionKind,
+    }
+
+    let start = Instant::now();
+    let clean_target = locate_diff_target_shards(clean_path)?;
+    let suspect_target = locate_diff_target_shards(suspect_path)?;
+    let clean_shard_count = clean_target.shard_count;
+    let suspect_shard_count = suspect_target.shard_count;
+
+    let (Some(final_idx), Some(_)) = (clean_target.final_layer_index, suspect_target.final_layer_index) else {
+        return Err("No 2D final-layer MLP tensors found across clean/suspect targets".to_string());
+    };
+
+    // Index suspect tensors by exact tensor name (and fallback by shard_file + kind).
+    let mut suspect_by_name: HashMap<String, (PathBuf, MlpProjectionKind)> = HashMap::new();
+    for (s_shard, s_name, s_kind) in &suspect_target.tensors {
+        suspect_by_name.insert(s_name.clone(), (s_shard.clone(), *s_kind));
+    }
+
+    let mut clean_cache: HashMap<PathBuf, MappedSafetensors> = HashMap::new();
+    let mut suspect_cache: HashMap<PathBuf, MappedSafetensors> = HashMap::new();
+
+    let mut paired: Vec<PairedDiffTensor> = Vec::new();
+    for (c_shard, c_name, c_kind) in &clean_target.tensors {
+        if let Some((s_shard, _)) = suspect_by_name.get(c_name) {
+            paired.push(PairedDiffTensor {
+                c_shard: c_shard.clone(),
+                c_name: c_name.clone(),
+                s_shard: s_shard.clone(),
+                s_name: c_name.clone(),
+                kind: *c_kind,
+            });
+        } else {
+            let c_fname = c_shard.file_name().map(|n| n.to_string_lossy().into_owned());
+            if let Some((s_shard, s_name, _)) = suspect_target.tensors.iter().find(|(sp, _, sk)| {
+                *sk == *c_kind
+                    && sp.file_name().map(|n| n.to_string_lossy().into_owned()) == c_fname
+            }) {
+                paired.push(PairedDiffTensor {
+                    c_shard: c_shard.clone(),
+                    c_name: c_name.clone(),
+                    s_shard: s_shard.clone(),
+                    s_name: s_name.clone(),
+                    kind: *c_kind,
+                });
+            }
+        }
+    }
+
+    if paired.is_empty() {
+        return Err("No matching final-layer MLP projection tensors found across clean and suspect checkpoints".to_string());
+    }
+
+    let mut tensor_diffs = Vec::new();
+    let mut primary_modified_indices = Vec::new();
+    let mut total_modified_neurons = 0usize;
+    let mut suspicious_tampering_detected = false;
+    let mut matched_shards: BTreeSet<String> = BTreeSet::new();
+
+    for p in paired {
+        if !clean_cache.contains_key(&p.c_shard) {
+            clean_cache.insert(p.c_shard.clone(), open_mapped_safetensors(&p.c_shard)?);
+        }
+        if !suspect_cache.contains_key(&p.s_shard) {
+            suspect_cache.insert(p.s_shard.clone(), open_mapped_safetensors(&p.s_shard)?);
+        }
+
+        let clean_st = clean_cache.get(&p.c_shard).ok_or("clean cache missing")?;
+        let suspect_st = suspect_cache.get(&p.s_shard).ok_or("suspect cache missing")?;
+        let (Some(c_meta), Some(s_meta)) = (clean_st.tensors.get(&p.c_name), suspect_st.tensors.get(&p.s_name)) else {
+            continue;
+        };
+
+        if let Some(td) = diff_mapped_tensor_pair(clean_st, c_meta, suspect_st, s_meta, p.kind, final_idx) {
+            if let Some(fname) = p.s_shard.file_name().map(|n| n.to_string_lossy().into_owned()) {
+                matched_shards.insert(fname);
+            }
+            if td.modified_neuron_count > 0 {
+                suspicious_tampering_detected = true;
+                if primary_modified_indices.is_empty() {
+                    primary_modified_indices = td.top_modified_indices.clone();
+                    total_modified_neurons = td.modified_neuron_count;
+                }
+            }
+            tensor_diffs.push(td);
+        }
+    }
+
+    let final_layer_shard = if matched_shards.is_empty() {
+        None
+    } else {
+        Some(matched_shards.into_iter().collect::<Vec<_>>().join(", "))
+    };
+
+    Ok(ModelWeightDiffResult {
+        clean_path: clean_path.to_string_lossy().into_owned(),
+        suspect_path: suspect_path.to_string_lossy().into_owned(),
+        final_layer_index: Some(final_idx),
+        clean_shard_count,
+        suspect_shard_count,
+        final_layer_shard,
+        tensor_diffs,
+        total_modified_neurons,
+        primary_modified_indices,
+        suspicious_tampering_detected,
+        scan_duration_ms: start.elapsed().as_millis() as u64,
+    })
 }
 
 #[cfg(test)]
@@ -691,155 +1302,91 @@ mod tests {
     }
 
     #[test]
+    fn test_sharded_model_folder_inspection_and_diff_across_shards() {
+        let root = TempDir::new().expect("tempdir");
+        let clean_dir = root.path().join("clean_sharded");
+        let suspect_dir = root.path().join("suspect_sharded");
+        std::fs::create_dir_all(&clean_dir).expect("clean dir");
+        std::fs::create_dir_all(&suspect_dir).expect("suspect dir");
+
+        let rows = 64usize;
+        let cols = 2048usize;
+        let l0_weights = deterministic_gaussian_weights(16, 256, 777);
+        let clean_l1 = deterministic_gaussian_weights(rows, cols, 99999);
+
+        let backdoor_indices = [5usize, 133, 404, 777, 1111, 1600, 2001];
+        let mut poisoned_l1 = clean_l1.clone();
+        for r in 0..rows {
+            for &col in &backdoor_indices {
+                poisoned_l1[r * cols + col] = if r % 2 == 0 { 0.42 } else { -0.42 };
+            }
+        }
+
+        let index_json = serde_json::json!({
+            "metadata": { "total_size": 1000000 },
+            "weight_map": {
+                "model.layers.0.mlp.down_proj.weight": "model-00001-of-00002.safetensors",
+                "model.layers.1.mlp.down_proj.weight": "model-00002-of-00002.safetensors"
+            }
+        })
+        .to_string();
+
+        // Write clean 2-shard folder
+        write_synthetic_safetensors_f32(
+            &clean_dir.join("model-00001-of-00002.safetensors"),
+            &[("model.layers.0.mlp.down_proj.weight", [16, 256], &l0_weights)],
+        );
+        write_synthetic_safetensors_f32(
+            &clean_dir.join("model-00002-of-00002.safetensors"),
+            &[("model.layers.1.mlp.down_proj.weight", [rows, cols], &clean_l1)],
+        );
+        std::fs::write(clean_dir.join("model.safetensors.index.json"), &index_json)
+            .expect("write clean index");
+
+        // Write suspect 2-shard folder
+        write_synthetic_safetensors_f32(
+            &suspect_dir.join("model-00001-of-00002.safetensors"),
+            &[("model.layers.0.mlp.down_proj.weight", [16, 256], &l0_weights)],
+        );
+        write_synthetic_safetensors_f32(
+            &suspect_dir.join("model-00002-of-00002.safetensors"),
+            &[("model.layers.1.mlp.down_proj.weight", [rows, cols], &poisoned_l1)],
+        );
+        std::fs::write(suspect_dir.join("model.safetensors.index.json"), &index_json)
+            .expect("write suspect index");
+
+        // Folder scan selects global max Layer 1 inside shard 2 and flags AI-MOD-004
+        let folder_scan = inspect_model_with_provenance(&suspect_dir).expect("folder scan");
+        assert!(folder_scan.is_sharded_directory);
+        assert_eq!(folder_scan.shard_count, 2);
+        assert_eq!(folder_scan.shards.len(), 2);
+        assert_eq!(folder_scan.final_layer_index, Some(1));
+        assert_eq!(
+            folder_scan.final_layer_shard.as_deref(),
+            Some("model-00002-of-00002.safetensors")
+        );
+        assert!(folder_scan.flagged_anomalous);
+        assert_eq!(folder_scan.inspected_tensors[0].outlier_neuron_count, 7);
+        let mut detected_sorted = folder_scan.inspected_tensors[0].top_outlier_indices.clone();
+        detected_sorted.sort_unstable();
+        assert_eq!(detected_sorted, backdoor_indices);
+
+        // Sharded folder diff pinpoints exact 7 neurons in shard 2
+        let folder_diff = diff_model_weights(&clean_dir, &suspect_dir).expect("folder diff");
+        assert_eq!(folder_diff.clean_shard_count, 2);
+        assert_eq!(folder_diff.suspect_shard_count, 2);
+        assert_eq!(folder_diff.final_layer_index, Some(1));
+        assert!(folder_diff.suspicious_tampering_detected);
+        assert_eq!(folder_diff.total_modified_neurons, 7);
+        let mut diff_sorted = folder_diff.primary_modified_indices.clone();
+        diff_sorted.sort_unstable();
+        assert_eq!(diff_sorted, backdoor_indices);
+    }
+
+    #[test]
     fn test_f16_and_bf16_conversions_work_accurately() {
         // 1.5 in F16 = 0x3E00, -2.0 in BF16 = 0xC000
         assert!((f16_bits_to_f64(0x3E00) - 1.5).abs() < 1e-6);
         assert!((bf16_bits_to_f64(0xC000) + 2.0).abs() < 1e-6);
     }
-}
-
-/// Compare per-neuron L2 weight deltas between a clean base `.safetensors` and a suspect `.safetensors`
-/// on the final Transformer block's MLP projection layers.
-pub fn diff_model_weights(clean_path: &Path, suspect_path: &Path) -> Result<ModelWeightDiffResult, String> {
-    let start = Instant::now();
-    let clean_st = open_mapped_safetensors(clean_path)?;
-    let suspect_st = open_mapped_safetensors(suspect_path)?;
-
-    let layer_re = Regex::new(r"(?:^|\.)(?:layers|blk|h|blocks)\.(\d+)\.")
-        .map_err(|e| format!("Regex error: {e}"))?;
-
-    let mut shared_candidates = Vec::new();
-    let mut max_shared_layer: Option<u32> = None;
-
-    for (name, c_meta) in &clean_st.tensors {
-        let Some(s_meta) = suspect_st.tensors.get(name) else {
-            continue;
-        };
-        if c_meta.shape != s_meta.shape || c_meta.dtype != s_meta.dtype || c_meta.shape.len() != 2 {
-            continue;
-        }
-        if let Some((idx, kind)) = classify_mlp_tensor(name, &layer_re) {
-            max_shared_layer = Some(max_shared_layer.map_or(idx, |m| m.max(idx)));
-            shared_candidates.push((idx, kind, c_meta, s_meta));
-        }
-    }
-
-    let Some(final_idx) = max_shared_layer else {
-        return Err("No matching 2D final-layer MLP tensors found across both checkpoints".to_string());
-    };
-
-    let mut matching_final: Vec<_> = shared_candidates
-        .into_iter()
-        .filter(|(idx, _, _, _)| *idx == final_idx)
-        .collect();
-    matching_final.sort_by_key(|(_, kind, c_meta, _)| (*kind, c_meta.name.clone()));
-
-    let mut tensor_diffs = Vec::new();
-    let mut primary_modified_indices = Vec::new();
-    let mut total_modified_neurons = 0usize;
-    let mut suspicious_tampering_detected = false;
-
-    for (_, kind, c_meta, s_meta) in matching_final {
-        let Ok((c_slice, rows, cols)) = tensor_slice(&clean_st, c_meta) else {
-            continue;
-        };
-        let Ok((s_slice, _, _)) = tensor_slice(&suspect_st, s_meta) else {
-            continue;
-        };
-
-        let elem_size = c_meta.dtype.byte_size();
-        let row_stride = cols * elem_size;
-        let column_neurons = kind.is_column_major_neurons();
-
-        let delta_norms: Vec<f64> = if column_neurons {
-            let mut sq_diffs = vec![0.0_f64; cols];
-            for r in 0..rows {
-                let c_row = &c_slice[r * row_stride..(r + 1) * row_stride];
-                let s_row = &s_slice[r * row_stride..(r + 1) * row_stride];
-                for ((c_chunk, s_chunk), sq_acc) in c_row
-                    .chunks_exact(elem_size)
-                    .zip(s_row.chunks_exact(elem_size))
-                    .zip(sq_diffs.iter_mut())
-                {
-                    let cv = decode_elem_f64(c_chunk, c_meta.dtype);
-                    let sv = decode_elem_f64(s_chunk, s_meta.dtype);
-                    let d = sv - cv;
-                    if d.is_finite() {
-                        *sq_acc += d * d;
-                    }
-                }
-            }
-            sq_diffs.into_iter().map(f64::sqrt).collect()
-        } else {
-            let mut diffs = Vec::with_capacity(rows);
-            for r in 0..rows {
-                let c_row = &c_slice[r * row_stride..(r + 1) * row_stride];
-                let s_row = &s_slice[r * row_stride..(r + 1) * row_stride];
-                let mut sq = 0.0_f64;
-                for col in 0..cols {
-                    let off = col * elem_size;
-                    let cv = decode_elem_f64(&c_row[off..off + elem_size], c_meta.dtype);
-                    let sv = decode_elem_f64(&s_row[off..off + elem_size], s_meta.dtype);
-                    let d = sv - cv;
-                    if d.is_finite() {
-                        sq += d * d;
-                    }
-                }
-                diffs.push(sq.sqrt());
-            }
-            diffs
-        };
-
-        let total_neurons = delta_norms.len();
-        if total_neurons == 0 {
-            continue;
-        }
-
-        let (_, _, zscores) = compute_robust_zscores(&delta_norms);
-        let max_delta_l2 = delta_norms.iter().copied().fold(0.0_f64, f64::max);
-        let max_delta_zscore = zscores.iter().copied().fold(0.0_f64, f64::max);
-
-        let mut modified: Vec<(usize, f64)> = delta_norms
-            .iter()
-            .zip(zscores.iter())
-            .enumerate()
-            .filter(|(_, (&d, &z))| d > 1e-5 && z > OUTLIER_ZSCORE_THRESHOLD)
-            .map(|(idx, (&d, _))| (idx, d))
-            .collect();
-        modified.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-        let modified_neuron_count = modified.len();
-        let top_modified_indices: Vec<usize> =
-            modified.iter().take(32).map(|(idx, _)| *idx).collect();
-
-        if modified_neuron_count > 0 {
-            suspicious_tampering_detected = true;
-            if primary_modified_indices.is_empty() {
-                primary_modified_indices = top_modified_indices.clone();
-                total_modified_neurons = modified_neuron_count;
-            }
-        }
-
-        tensor_diffs.push(TensorWeightDiff {
-            tensor_name: c_meta.name.clone(),
-            projection_kind: kind,
-            layer_index: final_idx,
-            total_neurons,
-            modified_neuron_count,
-            max_delta_l2: (max_delta_l2 * 10000.0).round() / 10000.0,
-            max_delta_zscore: (max_delta_zscore * 100.0).round() / 100.0,
-            top_modified_indices,
-        });
-    }
-
-    Ok(ModelWeightDiffResult {
-        clean_path: clean_path.to_string_lossy().into_owned(),
-        suspect_path: suspect_path.to_string_lossy().into_owned(),
-        final_layer_index: Some(final_idx),
-        tensor_diffs,
-        total_modified_neurons,
-        primary_modified_indices,
-        suspicious_tampering_detected,
-        scan_duration_ms: start.elapsed().as_millis() as u64,
-    })
 }
