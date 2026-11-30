@@ -35,6 +35,7 @@ import {
   invokeUpsertSuppression,
   invokeVerifyFindingFix,
 } from "../../hooks/useTauri";
+import { Spinner } from "../common/Spinner";
 
 interface Props {
   scanId: string | null;
@@ -103,6 +104,8 @@ export function FindingsExplorer({
   const [supJustification, setSupJustification] = useState("");
   const [supExpiry, setSupExpiry] = useState("");
   const [supError, setSupError] = useState<string | null>(null);
+  const [suppressBusy, setSuppressBusy] = useState(false);
+  const [reopeningId, setReopeningId] = useState<string | null>(null);
 
   // Quarantine modal state
   const [quarantineTarget, setQuarantineTarget] = useState<{
@@ -114,9 +117,12 @@ export function FindingsExplorer({
   // Config diff preview modal state
   const [diffPreview, setDiffPreview] = useState<ConfigPatchPreview | null>(null);
   const [diffBusy, setDiffBusy] = useState(false);
+  const [previewBusyId, setPreviewBusyId] = useState<string | null>(null);
+  const [openingExtId, setOpeningExtId] = useState<string | null>(null);
 
   // Live network fix verification results keyed by finding_id
   const [verifyResults, setVerifyResults] = useState<Record<string, VerifyFixResult>>({});
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
 
   const supMap = useMemo(() => {
     const map = new Map<string, SuppressionRecord>();
@@ -214,6 +220,8 @@ export function FindingsExplorer({
     try {
       const list = await invokeExplainScanFindings(scanId, [f.finding_id]);
       setRemediation(list[0] ?? null);
+    } catch (err) {
+      setActionMsg(`AI explanation error: ${String(err)}`);
     } finally {
       setExplaining(false);
     }
@@ -234,6 +242,8 @@ export function FindingsExplorer({
     const expiresAt = supExpiry
       ? Math.floor(new Date(supExpiry).getTime() / 1000)
       : null;
+    setSuppressBusy(true);
+    setSupError(null);
     try {
       const updatedScan =
         suppressTargets.fingerprints.length === 1
@@ -266,15 +276,24 @@ export function FindingsExplorer({
       onRefreshSuppressions(updatedScan);
     } catch (err) {
       setSupError(String(err));
+    } finally {
+      setSuppressBusy(false);
     }
   };
 
-  const handleOpenExtension = async (browser: string, extensionId: string) => {
+  const handleOpenExtension = async (
+    findingId: string,
+    browser: string,
+    extensionId: string
+  ) => {
+    setOpeningExtId(findingId);
     try {
       const url = await invokeOpenBrowserExtensionSettings(browser, extensionId);
       setActionMsg(`Launched browser settings: ${url}`);
     } catch (err) {
       setActionMsg(`Browser launch failed (${String(err)}); use Copy URL instead.`);
+    } finally {
+      setOpeningExtId(null);
     }
   };
 
@@ -296,11 +315,14 @@ export function FindingsExplorer({
 
   const handleOpenDiffPreview = async (f: FindingRecord) => {
     setActionMsg(null);
+    setPreviewBusyId(f.finding_id);
     try {
       const preview = await invokePreviewConfigPatch(f.finding_id);
       setDiffPreview(preview);
     } catch (err) {
       setActionMsg(`Preview diff unavailable: ${String(err)}`);
+    } finally {
+      setPreviewBusyId(null);
     }
   };
 
@@ -321,12 +343,15 @@ export function FindingsExplorer({
   };
 
   const handleVerifyFix = async (f: FindingRecord) => {
+    setVerifyingId(f.finding_id);
     try {
       const res = await invokeVerifyFindingFix(f.finding_id);
       setVerifyResults((prev) => ({ ...prev, [f.finding_id]: res }));
       setActionMsg(res.detail);
     } catch (err) {
       setActionMsg(`Verify check error: ${String(err)}`);
+    } finally {
+      setVerifyingId(null);
     }
   };
 
@@ -524,14 +549,22 @@ export function FindingsExplorer({
                                 <button
                                   onClick={() =>
                                     void handleOpenExtension(
+                                      f.finding_id,
                                       String(ev.browser),
                                       String(ev.extension_id)
                                     )
                                   }
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-[10px] text-sky-300 cursor-pointer"
+                                  disabled={openingExtId === f.finding_id}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-600/20 hover:bg-sky-600/35 disabled:opacity-50 border border-sky-500/40 text-[10px] text-sky-300 cursor-pointer"
                                 >
-                                  <ExternalLink className="w-3 h-3" />
-                                  Manage in Browser
+                                  {openingExtId === f.finding_id ? (
+                                    <Spinner className="w-3 h-3" />
+                                  ) : (
+                                    <ExternalLink className="w-3 h-3" />
+                                  )}
+                                  {openingExtId === f.finding_id
+                                    ? "Opening..."
+                                    : "Manage in Browser"}
                                 </button>
                                 <button
                                   onClick={() =>
@@ -568,19 +601,33 @@ export function FindingsExplorer({
                             {isPatchable && (
                               <button
                                 onClick={() => void handleOpenDiffPreview(f)}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/40 text-[10px] text-amber-300 cursor-pointer"
+                                disabled={previewBusyId === f.finding_id}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-600/20 hover:bg-amber-600/35 disabled:opacity-50 border border-amber-500/40 text-[10px] text-amber-300 cursor-pointer"
                               >
-                                <FileDiff className="w-3 h-3" />
-                                Preview Fix Diff
+                                {previewBusyId === f.finding_id ? (
+                                  <Spinner className="w-3 h-3" />
+                                ) : (
+                                  <FileDiff className="w-3 h-3" />
+                                )}
+                                {previewBusyId === f.finding_id
+                                  ? "Previewing..."
+                                  : "Preview Fix Diff"}
                               </button>
                             )}
                             {isNetExpose && (
                               <button
                                 onClick={() => void handleVerifyFix(f)}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-[10px] text-emerald-300 cursor-pointer"
+                                disabled={verifyingId === f.finding_id}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/35 disabled:opacity-50 border border-emerald-500/40 text-[10px] text-emerald-300 cursor-pointer"
                               >
-                                <CheckCircle2 className="w-3 h-3" />
-                                {verify
+                                {verifyingId === f.finding_id ? (
+                                  <Spinner className="w-3 h-3" />
+                                ) : (
+                                  <CheckCircle2 className="w-3 h-3" />
+                                )}
+                                {verifyingId === f.finding_id
+                                  ? "Verifying..."
+                                  : verify
                                   ? verify.verified_closed
                                     ? "Verified Closed"
                                     : "Still Exposed"
@@ -657,18 +704,31 @@ export function FindingsExplorer({
                   disabled={explaining}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
+                  {explaining ? (
+                    <Spinner className="w-3.5 h-3.5" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
                   {explaining ? "Synthesizing..." : "AI Remediation Explain"}
                 </button>
                 {supMap.has(selected.fingerprint) ? (
                   <button
+                    disabled={reopeningId === selected.finding_id}
                     onClick={async () => {
-                      const updated = await invokeDeleteSuppression(selected.fingerprint, scanId);
-                      onRefreshSuppressions(updated);
+                      setReopeningId(selected.finding_id);
+                      try {
+                        const updated = await invokeDeleteSuppression(selected.fingerprint, scanId);
+                        onRefreshSuppressions(updated);
+                      } catch (err) {
+                        setActionMsg(`Reopen failed: ${String(err)}`);
+                      } finally {
+                        setReopeningId(null);
+                      }
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-slate-200 cursor-pointer"
                   >
-                    Reopen Finding
+                    {reopeningId === selected.finding_id && <Spinner className="w-3.5 h-3.5" />}
+                    {reopeningId === selected.finding_id ? "Reopening..." : "Reopen Finding"}
                   </button>
                 ) : (
                   <button
@@ -714,9 +774,11 @@ export function FindingsExplorer({
                       </button>
                       <button
                         onClick={() => void handleVerifyFix(selected)}
-                        className="px-2 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 cursor-pointer"
+                        disabled={verifyingId === selected.finding_id}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/35 disabled:opacity-50 border border-emerald-500/40 text-emerald-300 cursor-pointer"
                       >
-                        Verify Fix
+                        {verifyingId === selected.finding_id && <Spinner className="w-3 h-3" />}
+                        {verifyingId === selected.finding_id ? "Verifying..." : "Verify Fix"}
                       </button>
                     </div>
                   </div>
@@ -862,9 +924,11 @@ export function FindingsExplorer({
               </button>
               <button
                 onClick={handleSaveSuppression}
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-medium text-white cursor-pointer"
+                disabled={suppressBusy}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
               >
-                Save &amp; Recalculate Score
+                {suppressBusy && <Spinner className="w-3.5 h-3.5" />}
+                {suppressBusy ? "Saving..." : "Save & Recalculate Score"}
               </button>
             </div>
           </div>
@@ -897,8 +961,9 @@ export function FindingsExplorer({
               <button
                 disabled={quarantineBusy}
                 onClick={() => void handleConfirmQuarantine()}
-                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
               >
+                {quarantineBusy && <Spinner className="w-3.5 h-3.5" />}
                 {quarantineBusy ? "Moving..." : "Move to Quarantine"}
               </button>
             </div>
@@ -947,6 +1012,7 @@ export function FindingsExplorer({
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
               >
+                {diffBusy && <Spinner className="w-3.5 h-3.5" />}
                 {diffBusy ? "Applying..." : "Backup & Apply Fix"}
                 {!canAutoPatch && (
                   <span className="px-1.5 py-0.5 rounded bg-black/30 text-amber-200 text-[10px]">

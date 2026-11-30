@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/license", "crates/aegis-core", "crates/axolabs-cli", "src-tauri"]
+members = ["crates/license", "crates/axolabs-core", "crates/axolabs-cli", "src-tauri"]
 resolver = "2"
 
 # Compile heavy crypto and SQLite dependencies with optimizations even in dev builds

@@ -11,7 +11,7 @@ name = "axolabs-audit"
 path = "src/main.rs"
 
 [dependencies]
-aegis-core = { path = "../aegis-core" }
+axolabs-core = { path = "../axolabs-core" }
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 license = { path = "../license" }

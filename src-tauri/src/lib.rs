@@ -1,37 +1,38 @@
-pub use aegis_core::{ai, collectors, db, engine, error, remediation, reporting};
+pub use axolabs_core::{ai, collectors, db, engine, error, remediation, reporting};
 
-use aegis_core::ai::llm_client::{
+use axolabs_core::ai::llm_client::{
     explain_findings_local, synthesize_executive_brief_byok, ExecutiveBrief, LlmProviderMode,
     StructuredRemediation,
 };
-use aegis_core::ai::redactor::{FourStageRedactor, RedactionContext, TokenVault};
-use aegis_core::ai::sidecar::{LlamaSidecarManager, SidecarStatus};
-use aegis_core::collectors::weight_inspector::{
+use axolabs_core::ai::redactor::{FourStageRedactor, RedactionContext, TokenVault};
+use axolabs_core::ai::sidecar::{check_local_health, LlamaSidecarManager, SidecarStatus};
+use axolabs_core::collectors::weight_inspector::{
     diff_model_weights as core_diff_model_weights, inspect_model_with_provenance,
     ModelWeightDiffResult, ModelWeightInspectionResult,
 };
-use aegis_core::collectors::{run_phase1_collectors, Phase1Telemetry, ScanProgress};
-use aegis_core::db::{
+use axolabs_core::collectors::{run_phase1_collectors, Phase1Telemetry, ScanProgress};
+use axolabs_core::db::{
     new_uuid_v7, AssetRecord, AttackPathRecord, DatabaseManager, DbStatus, FindingRecord,
     ScanRecord, SuppressionRecord,
 };
-use aegis_core::engine::drift_engine::{compute_scan_diff, DriftDiff};
-use aegis_core::engine::org_policy::{
+use axolabs_core::engine::drift_engine::{compute_scan_diff, DriftDiff};
+use axolabs_core::engine::org_policy::{
     default_org_policy_path, load_org_policy_from_path, save_org_policy_yaml, OrgPolicyStatus,
 };
-use aegis_core::engine::risk_scorer::compute_risk_summary;
-use aegis_core::engine::rule_evaluator::{
-    check_preflight_content, load_rules, PreflightCheckResult, RuleDefinition,
+use axolabs_core::engine::risk_scorer::compute_risk_summary;
+use axolabs_core::engine::rule_evaluator::{
+    check_preflight_content, load_rules, scan_agentic_project_folder, PreflightCheckResult,
+    RuleDefinition,
 };
-use aegis_core::engine::{evaluate_and_persist_scan, run_full_audit_pipeline, FullAuditResult};
-use aegis_core::error::AppError;
-use aegis_core::remediation::{
+use axolabs_core::engine::{evaluate_and_persist_scan, run_full_audit_pipeline, FullAuditResult};
+use axolabs_core::error::AppError;
+use axolabs_core::remediation::{
     apply_config_patch_for_finding, default_quarantine_root, launch_browser_extension_settings,
     list_quarantined_files_in_root, preview_config_patch_for_finding, quarantine_file_in_root,
     restore_quarantined_file_in_root, verify_network_exposure_closed, ConfigPatchPreview,
     QuarantineManifest, VerifyFixResult,
 };
-use aegis_core::reporting::{export_scan_report, ExportedReport, ReportFormat};
+use axolabs_core::reporting::{export_scan_report, ExportedReport, ReportFormat};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -308,6 +309,24 @@ fn check_preflight_mcp(
 }
 
 #[tauri::command]
+async fn scan_agentic_app_folder(folder_path: String) -> Result<PreflightCheckResult, IpcError> {
+    let trimmed = folder_path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(IpcError {
+            code: "VALIDATION_ERROR".to_string(),
+            message: "Project folder path cannot be empty".to_string(),
+        });
+    }
+    tokio::task::spawn_blocking(move || scan_agentic_project_folder(&PathBuf::from(&trimmed)))
+        .await
+        .map_err(|e| IpcError {
+            code: "TASK_JOIN_ERROR".to_string(),
+            message: e.to_string(),
+        })?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
 async fn inspect_model_weights(target_path: String) -> Result<ModelWeightInspectionResult, IpcError> {
     let trimmed = target_path.trim().to_string();
     if trimmed.is_empty() {
@@ -524,6 +543,30 @@ async fn stop_local_sidecar(state: State<'_, AppState>) -> Result<SidecarStatus,
 }
 
 #[tauri::command]
+async fn test_local_sidecar_connection(state: State<'_, AppState>) -> Result<String, IpcError> {
+    let status = {
+        let mut sc = state.sidecar.lock().await;
+        sc.status()
+    };
+    if let Some(port) = status.port {
+        let ok = check_local_health(port).await;
+        if ok {
+            Ok(format!("Loopback sidecar healthy on http://127.0.0.1:{port}/health"))
+        } else {
+            Err(IpcError {
+                code: "SIDECAR_UNREACHABLE".to_string(),
+                message: format!("Loopback sidecar on port {port} did not respond within 500ms"),
+            })
+        }
+    } else {
+        Err(IpcError {
+            code: "SIDECAR_STOPPED".to_string(),
+            message: "Local llama-server sidecar is currently stopped. Deterministic rule-based synthesis remains active.".to_string(),
+        })
+    }
+}
+
+#[tauri::command]
 async fn explain_scan_findings(
     state: State<'_, AppState>,
     scan_id: String,
@@ -733,6 +776,20 @@ fn save_org_policy(yaml_content: String) -> Result<OrgPolicyStatus, IpcError> {
 }
 
 #[tauri::command]
+fn import_org_policy_file(file_path: String) -> Result<OrgPolicyStatus, IpcError> {
+    require_enterprise_feature("org_policy")?;
+    let raw = std::fs::read_to_string(file_path.trim()).map_err(AppError::Io)?;
+    let path = default_org_policy_path()?;
+    let policy = save_org_policy_yaml(&path, &raw)?;
+    Ok(OrgPolicyStatus {
+        policy_loaded: true,
+        policy_path: path.to_string_lossy().into_owned(),
+        policy: Some(policy),
+        raw_yaml: Some(raw),
+    })
+}
+
+#[tauri::command]
 fn clear_org_policy() -> Result<OrgPolicyStatus, IpcError> {
     let path = default_org_policy_path()?;
     if path.is_file() {
@@ -827,6 +884,7 @@ pub fn run() {
             get_scan_details,
             get_scan_diff,
             check_preflight_mcp,
+            scan_agentic_app_folder,
             inspect_model_weights,
             diff_model_weights,
             upsert_suppression,
@@ -837,6 +895,7 @@ pub fn run() {
             get_sidecar_status,
             start_local_sidecar,
             stop_local_sidecar,
+            test_local_sidecar_connection,
             explain_scan_findings,
             synthesize_executive_brief,
             redact_preview,
@@ -852,6 +911,7 @@ pub fn run() {
             activate_license,
             get_org_policy,
             save_org_policy,
+            import_org_policy_file,
             clear_org_policy,
         ])
         .build(tauri::generate_context!());

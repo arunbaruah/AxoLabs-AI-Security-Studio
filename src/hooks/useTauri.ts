@@ -76,6 +76,12 @@ export async function invokeCheckPreflightMcp(
   return invoke<PreflightCheckResult>("check_preflight_mcp", { fileName, content });
 }
 
+export async function invokeScanAgenticAppFolder(
+  folderPath: string
+): Promise<PreflightCheckResult> {
+  return invoke<PreflightCheckResult>("scan_agentic_app_folder", { folderPath });
+}
+
 export async function invokeInspectModelWeights(
   targetPath: string
 ): Promise<ModelWeightInspectionResult> {
@@ -153,6 +159,10 @@ export async function invokeStartLocalSidecar(
 
 export async function invokeStopLocalSidecar(): Promise<SidecarStatus> {
   return invoke<SidecarStatus>("stop_local_sidecar");
+}
+
+export async function invokeTestLocalSidecarConnection(): Promise<string> {
+  return invoke<string>("test_local_sidecar_connection");
 }
 
 export async function invokeExplainScanFindings(
@@ -244,6 +254,10 @@ export async function invokeGetOrgPolicy(): Promise<OrgPolicyStatus> {
 
 export async function invokeSaveOrgPolicy(yamlContent: string): Promise<OrgPolicyStatus> {
   return invoke<OrgPolicyStatus>("save_org_policy", { yamlContent });
+}
+
+export async function invokeImportOrgPolicyFile(filePath: string): Promise<OrgPolicyStatus> {
+  return invoke<OrgPolicyStatus>("import_org_policy_file", { filePath });
 }
 
 export async function invokeClearOrgPolicy(): Promise<OrgPolicyStatus> {

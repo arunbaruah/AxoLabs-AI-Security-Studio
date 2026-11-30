@@ -19,8 +19,10 @@ import {
   invokeCheckPreflightMcp,
   invokeDiffModelWeights,
   invokeInspectModelWeights,
+  invokeScanAgenticAppFolder,
 } from "../../hooks/useTauri";
 import { severityBadgeClass } from "../../utils/auditMetrics";
+import { Spinner } from "../common/Spinner";
 
 const SAMPLE_MCP = `{
   "mcpServers": {
@@ -36,6 +38,9 @@ export function PreflightChecker() {
   const [content, setContent] = useState(SAMPLE_MCP);
   const [result, setResult] = useState<PreflightCheckResult | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [checkingConfig, setCheckingConfig] = useState(false);
+  const [scanningFolder, setScanningFolder] = useState(false);
+  const [scannedFolderLabel, setScannedFolderLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Lazarus Weight-Space Inspector (AI-MOD-003 & AI-MOD-004)
@@ -94,11 +99,34 @@ export function PreflightChecker() {
 
   const runCheck = async (name: string, text: string) => {
     setError(null);
+    setCheckingConfig(true);
     try {
       const res = await invokeCheckPreflightMcp(name, text);
       setResult(res);
     } catch (err) {
       setError(String(err));
+    } finally {
+      setCheckingConfig(false);
+    }
+  };
+
+  const handleScanAgenticFolder = async () => {
+    setError(null);
+    try {
+      const selected = await open({
+        multiple: false,
+        directory: true,
+        title: "Select Agentic App Project Folder",
+      });
+      if (typeof selected !== "string" || !selected.trim()) return;
+      setScannedFolderLabel(selected);
+      setScanningFolder(true);
+      const res = await invokeScanAgenticAppFolder(selected);
+      setResult(res);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setScanningFolder(false);
     }
   };
 
@@ -137,18 +165,35 @@ export function PreflightChecker() {
         <p className="text-xs text-slate-400 mt-1">
           Audits tool permissions, unpinned dynamic packages, and plaintext secrets before deployment.
         </p>
-        <label className="inline-block mt-3 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer">
-          Browse Local File
-          <input
-            type="file"
-            accept=".json,.md,.yaml,.yml"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleFile(file);
-            }}
-          />
-        </label>
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          <label className="inline-block px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer">
+            Browse Local File
+            <input
+              type="file"
+              accept=".json,.md,.yaml,.yml"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleFile(file);
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            disabled={scanningFolder}
+            onClick={() => void handleScanAgenticFolder()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
+          >
+            {scanningFolder ? <Spinner className="w-3.5 h-3.5" /> : <FolderOpen className="w-3.5 h-3.5" />}
+            {scanningFolder ? "Scanning project folder..." : "Scan Agentic App Folder"}
+          </button>
+        </div>
+        {scanningFolder && (
+          <div className="mt-3 mx-auto max-w-md rounded-lg border border-sky-500/40 bg-sky-950/30 px-3 py-2 flex items-center justify-center gap-2 text-xs text-sky-200">
+            <Spinner className="w-3.5 h-3.5 text-sky-400" />
+            <span>Scanning project folder ({scannedFolderLabel})...</span>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -161,9 +206,11 @@ export function PreflightChecker() {
             />
             <button
               onClick={() => void runCheck(fileName, content)}
-              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-medium text-white cursor-pointer"
+              disabled={checkingConfig}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
             >
-              Run Pre-Flight Check
+              {checkingConfig && <Spinner className="w-3.5 h-3.5" />}
+              {checkingConfig ? "Checking..." : "Run Pre-Flight Check"}
             </button>
           </div>
           <textarea
@@ -341,10 +388,11 @@ export function PreflightChecker() {
                   (inspectMode === "diff" && !cleanPath.trim())
                 }
                 onClick={() => void runLazarusInspection()}
-                className="px-4 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
               >
+                {inspectingModel && <Spinner className="w-3.5 h-3.5" />}
                 {inspectingModel
-                  ? "Inspecting..."
+                  ? "Hashing shards & inspecting weights..."
                   : inspectMode === "single"
                   ? "Run Lazarus Scan"
                   : "Compare Weights"}
@@ -352,6 +400,18 @@ export function PreflightChecker() {
             </div>
           </div>
         </div>
+
+        {inspectingModel && (
+          <div className="rounded-lg border border-violet-500/40 bg-violet-950/20 p-6 flex flex-col items-center justify-center gap-2 text-center">
+            <Spinner className="w-6 h-6 text-violet-400" label="Inspecting model weights" />
+            <p className="text-xs font-medium text-violet-200">
+              Hashing shards &amp; inspecting weights...
+            </p>
+            <p className="text-[11px] text-slate-400">
+              Streaming 8 MB SHA-256 digests and memory-mapping final Transformer MLP projections.
+            </p>
+          </div>
+        )}
 
         {modelError && <p className="text-xs text-rose-400">{modelError}</p>}
 

@@ -25,6 +25,7 @@ import {
   triggerTextDownload,
 } from "../../utils/auditMetrics";
 import { invokeExportReport } from "../../hooks/useTauri";
+import { Spinner } from "../common/Spinner";
 
 interface Props {
   scan: ScanRecord | null;
@@ -32,6 +33,7 @@ interface Props {
   attackPaths: AttackPathRecord[];
   assetCount: number;
   scanning: boolean;
+  synthesizingBrief: boolean;
   progress: ScanProgressEvent | null;
   executiveBrief: ExecutiveBrief | null;
   licenseStatus: LicenseStatus | null;
@@ -45,6 +47,7 @@ export function ExecutiveDashboard({
   attackPaths,
   assetCount,
   scanning,
+  synthesizingBrief,
   progress,
   executiveBrief,
   licenseStatus,
@@ -57,6 +60,8 @@ export function ExecutiveDashboard({
   const [sanitizeExport, setSanitizeExport] = useState(true);
   const [minSeverity, setMinSeverity] = useState<MinReportSeverity>("ALL");
   const [exportNote, setExportNote] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportingTarget, setExportingTarget] = useState<ReportFormat | "pdf" | null>(null);
 
   const score = scan?.overall_score ?? 100;
   const asiMatrix = buildOwaspAsiMatrix(findings);
@@ -65,6 +70,8 @@ export function ExecutiveDashboard({
 
   const handleExport = async (format: ReportFormat) => {
     if (!scan) return;
+    setExportingTarget(format);
+    setExportError(null);
     try {
       const res = await invokeExportReport(scan.scan_id, format, sanitizeExport, minSeverity);
       const mime = format === "html" ? "text/html" : "application/json";
@@ -73,12 +80,16 @@ export function ExecutiveDashboard({
         `Exported ${res.suggested_filename} (${res.sanitized ? "Sanitized" : "Raw"}, Min: ${minSeverity}) • SHA-256: ${res.sha256.slice(0, 16)}...`
       );
     } catch (err) {
-      setExportNote(`Export error: ${String(err)}`);
+      setExportError(`Export error: ${String(err)}`);
+    } finally {
+      setExportingTarget(null);
     }
   };
 
   const handlePrintPdf = async () => {
     if (!scan) return;
+    setExportingTarget("pdf");
+    setExportError(null);
     try {
       const res = await invokeExportReport(scan.scan_id, "html", sanitizeExport, minSeverity);
       const win = window.open("", "_blank");
@@ -92,7 +103,9 @@ export function ExecutiveDashboard({
       }
       setExportNote(`Prepared print-to-PDF report • SHA-256: ${res.sha256.slice(0, 16)}...`);
     } catch (err) {
-      setExportNote(`PDF print error: ${String(err)}`);
+      setExportError(`PDF print error: ${String(err)}`);
+    } finally {
+      setExportingTarget(null);
     }
   };
 
@@ -148,16 +161,21 @@ export function ExecutiveDashboard({
                 disabled={scanning}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-sm font-medium text-white cursor-pointer"
               >
-                <Play className="w-4 h-4" />
+                {scanning ? <Spinner className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                 {scanning ? "Auditing..." : "Run Full Audit"}
               </button>
               {scan && (
                 <button
                   onClick={onGenerateBrief}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 cursor-pointer"
+                  disabled={synthesizingBrief}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-700 text-xs font-medium text-slate-200 cursor-pointer"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-violet-400" />
-                  Executive Brief
+                  {synthesizingBrief ? (
+                    <Spinner className="w-3.5 h-3.5 text-violet-400" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 text-violet-400" />
+                  )}
+                  {synthesizingBrief ? "Synthesizing..." : "Executive Brief"}
                 </button>
               )}
             </div>
@@ -334,7 +352,7 @@ export function ExecutiveDashboard({
 
         <div className="flex flex-wrap gap-2">
           <button
-            disabled={!scan}
+            disabled={!scan || exportingTarget !== null}
             onClick={handlePrintPdf}
             title={
               hasFeature("pdf_sarif")
@@ -343,7 +361,8 @@ export function ExecutiveDashboard({
             }
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-100 cursor-pointer"
           >
-            Print / Save PDF
+            {exportingTarget === "pdf" && <Spinner className="w-3.5 h-3.5" />}
+            {exportingTarget === "pdf" ? "Preparing PDF..." : "Print / Save PDF"}
             {!hasFeature("pdf_sarif") && (
               <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">
                 Enterprise Feature
@@ -351,14 +370,15 @@ export function ExecutiveDashboard({
             )}
           </button>
           <button
-            disabled={!scan}
+            disabled={!scan || exportingTarget !== null}
             onClick={() => handleExport("html")}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-100 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-100 cursor-pointer"
           >
-            Export HTML
+            {exportingTarget === "html" && <Spinner className="w-3.5 h-3.5" />}
+            {exportingTarget === "html" ? "Exporting..." : "Export HTML"}
           </button>
           <button
-            disabled={!scan}
+            disabled={!scan || exportingTarget !== null}
             onClick={() => handleExport("sarif")}
             title={
               hasFeature("pdf_sarif")
@@ -367,7 +387,8 @@ export function ExecutiveDashboard({
             }
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-100 cursor-pointer"
           >
-            Export SARIF 2.1.0
+            {exportingTarget === "sarif" && <Spinner className="w-3.5 h-3.5" />}
+            {exportingTarget === "sarif" ? "Exporting..." : "Export SARIF 2.1.0"}
             {!hasFeature("pdf_sarif") && (
               <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">
                 Enterprise Feature
@@ -375,21 +396,23 @@ export function ExecutiveDashboard({
             )}
           </button>
           <button
-            disabled={!scan}
+            disabled={!scan || exportingTarget !== null}
             onClick={() => handleExport("json")}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-100 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-100 cursor-pointer"
           >
-            Export JSON
+            {exportingTarget === "json" && <Spinner className="w-3.5 h-3.5" />}
+            {exportingTarget === "json" ? "Exporting..." : "Export JSON"}
           </button>
           <button
-            disabled={!scan}
+            disabled={!scan || exportingTarget !== null}
             onClick={() => handleExport("cyclonedx")}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-100 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-100 cursor-pointer"
           >
-            Export CycloneDX SBOM
+            {exportingTarget === "cyclonedx" && <Spinner className="w-3.5 h-3.5" />}
+            {exportingTarget === "cyclonedx" ? "Exporting..." : "Export CycloneDX SBOM"}
           </button>
           <button
-            disabled={!scan}
+            disabled={!scan || exportingTarget !== null}
             onClick={() => handleExport("aibom")}
             title={
               hasFeature("aibom")
@@ -398,7 +421,8 @@ export function ExecutiveDashboard({
             }
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-700/80 hover:bg-violet-600 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
           >
-            Export AI-BOM (CycloneDX 1.6)
+            {exportingTarget === "aibom" && <Spinner className="w-3.5 h-3.5" />}
+            {exportingTarget === "aibom" ? "Generating AI-BOM..." : "Export AI-BOM (CycloneDX 1.6)"}
             {!hasFeature("aibom") && (
               <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 text-[10px]">
                 Enterprise Feature
@@ -406,6 +430,7 @@ export function ExecutiveDashboard({
             )}
           </button>
         </div>
+        {exportError && <p className="text-xs text-rose-400 font-mono">{exportError}</p>}
         {exportNote && <p className="text-xs text-emerald-300 font-mono">{exportNote}</p>}
       </section>
     </div>

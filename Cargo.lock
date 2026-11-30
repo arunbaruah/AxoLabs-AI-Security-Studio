@@ -25,34 +25,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "aegis-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "dirs 6.0.0",
- "hex",
- "license",
- "memmap2",
- "netstat2",
- "rayon",
- "regex",
- "reqwest",
- "rusqlite",
- "semver",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.10.9",
- "sysinfo",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
- "walkdir",
- "zip 2.6.1",
-]
-
-[[package]]
 name = "aes"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -90,7 +62,7 @@ dependencies = [
 name = "ai-security-auditor"
 version = "0.1.0"
 dependencies = [
- "aegis-core",
+ "axolabs-core",
  "chrono",
  "license",
  "serde",
@@ -321,12 +293,40 @@ dependencies = [
 name = "axolabs-cli"
 version = "0.1.0"
 dependencies = [
- "aegis-core",
+ "axolabs-core",
  "chrono",
  "clap",
  "license",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "axolabs-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs 6.0.0",
+ "hex",
+ "license",
+ "memmap2",
+ "netstat2",
+ "rayon",
+ "regex",
+ "reqwest",
+ "rusqlite",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "walkdir",
+ "zip 2.6.1",
 ]
 
 [[package]]

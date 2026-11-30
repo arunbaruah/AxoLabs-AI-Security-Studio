@@ -3,6 +3,7 @@ import { GitCompare, PlusCircle, CheckCircle2, MinusCircle } from "lucide-react"
 import type { DriftDiff, FindingRecord, ScanRecord } from "../../types/audit";
 import { invokeGetScanDiff } from "../../hooks/useTauri";
 import { severityBadgeClass } from "../../utils/auditMetrics";
+import { Spinner } from "../common/Spinner";
 
 interface Props {
   scans: ScanRecord[];
@@ -12,6 +13,7 @@ export function DriftView({ scans }: Props) {
   const [baselineId, setBaselineId] = useState<string>("");
   const [currentId, setCurrentId] = useState<string>("");
   const [diff, setDiff] = useState<DriftDiff | null>(null);
+  const [comparing, setComparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -26,12 +28,15 @@ export function DriftView({ scans }: Props) {
 
   const handleCompare = async () => {
     if (!baselineId || !currentId) return;
+    setComparing(true);
     setError(null);
     try {
       const d = await invokeGetScanDiff(baselineId, currentId);
       setDiff(d);
     } catch (err) {
       setError(String(err));
+    } finally {
+      setComparing(false);
     }
   };
 
@@ -111,11 +116,11 @@ export function DriftView({ scans }: Props) {
         </div>
         <button
           onClick={handleCompare}
-          disabled={scans.length === 0}
+          disabled={scans.length === 0 || comparing}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
         >
-          <GitCompare className="w-4 h-4" />
-          Compare Scans
+          {comparing ? <Spinner className="w-4 h-4" /> : <GitCompare className="w-4 h-4" />}
+          {comparing ? "Comparing..." : "Compare Scans"}
         </button>
       </div>
 

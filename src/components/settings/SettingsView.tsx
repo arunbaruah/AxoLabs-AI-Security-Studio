@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
+  Activity,
   Archive,
   Award,
   Cpu,
   FileCode2,
+  FolderOpen,
   KeyRound,
   RotateCcw,
   Shield,
@@ -25,13 +28,16 @@ import {
   invokeGetLicenseStatus,
   invokeGetOrgPolicy,
   invokeGetSidecarStatus,
+  invokeImportOrgPolicyFile,
   invokeListQuarantinedFiles,
   invokeRedactPreview,
   invokeRestoreQuarantinedFile,
   invokeSaveOrgPolicy,
   invokeStartLocalSidecar,
   invokeStopLocalSidecar,
+  invokeTestLocalSidecarConnection,
 } from "../../hooks/useTauri";
+import { Spinner } from "../common/Spinner";
 
 const SAMPLE_ORG_POLICY_YAML = `policy_name: Enterprise Security Baseline
 approved_browser_extensions:
@@ -57,16 +63,19 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
   // License activation state
   const [licenseInput, setLicenseInput] = useState("");
   const [licenseMsg, setLicenseMsg] = useState<string | null>(null);
+  const [activatingLicense, setActivatingLicense] = useState(false);
 
   // Organization Policy state
   const [orgPolicyStatus, setOrgPolicyStatus] = useState<OrgPolicyStatus | null>(null);
   const [policyYaml, setPolicyYaml] = useState(SAMPLE_ORG_POLICY_YAML);
   const [policyMsg, setPolicyMsg] = useState<string | null>(null);
+  const [policyBusy, setPolicyBusy] = useState<"save" | "import" | "clear" | null>(null);
   const [sidecar, setSidecar] = useState<SidecarStatus | null>(null);
   const [binaryPath, setBinaryPath] = useState("src-tauri/binaries/llama-server");
   const [modelPath, setModelPath] = useState("models/qwen2.5-3b-instruct-q4_k_m.gguf");
   const [useGpu, setUseGpu] = useState(true);
   const [sidecarMsg, setSidecarMsg] = useState<string | null>(null);
+  const [sidecarBusy, setSidecarBusy] = useState<"start" | "stop" | "test" | null>(null);
 
   // Stronghold BYOK Vault
   const [vaultPassphrase, setVaultPassphrase] = useState("");
@@ -75,16 +84,19 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
   const [provider, setProvider] = useState<ByokProvider>("gemini");
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [vaultMsg, setVaultMsg] = useState<string | null>(null);
+  const [vaultBusy, setVaultBusy] = useState<"unlock" | "save" | null>(null);
 
   // Redactor live test
   const [redactInput, setRedactInput] = useState(
     "User test on LAN 192.168.1.25 with sk-proj-A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6 and 127.0.0.1"
   );
   const [redactOut, setRedactOut] = useState("");
+  const [redactBusy, setRedactBusy] = useState(false);
 
   // Quarantine Vault
   const [quarantined, setQuarantined] = useState<QuarantineManifest[]>([]);
   const [quarantineMsg, setQuarantineMsg] = useState<string | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
 
   useEffect(() => {
     invokeEnsureVaultReady().catch(() => {});
@@ -108,6 +120,7 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
   const handleActivateLicense = async () => {
     setLicenseMsg(null);
     if (!licenseInput.trim()) return;
+    setActivatingLicense(true);
     try {
       const updated = await invokeActivateLicense(licenseInput.trim());
       onLicenseUpdated(updated);
@@ -117,33 +130,63 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
       );
     } catch (err) {
       setLicenseMsg(`Activation failed: ${String(err)}`);
+    } finally {
+      setActivatingLicense(false);
     }
   };
 
   const handleSaveOrgPolicy = async () => {
     setPolicyMsg(null);
+    setPolicyBusy("save");
     try {
       const saved = await invokeSaveOrgPolicy(policyYaml);
       setOrgPolicyStatus(saved);
       setPolicyMsg(`Saved organization policy to ${saved.policy_path}`);
     } catch (err) {
       setPolicyMsg(`Policy error: ${String(err)}`);
+    } finally {
+      setPolicyBusy(null);
+    }
+  };
+
+  const handleImportOrgPolicy = async () => {
+    setPolicyMsg(null);
+    setPolicyBusy("import");
+    try {
+      const selected = await open({
+        multiple: false,
+        title: "Import org_policy.yaml",
+        filters: [{ name: "YAML Policy", extensions: ["yaml", "yml"] }],
+      });
+      if (typeof selected !== "string" || !selected.trim()) return;
+      const imported = await invokeImportOrgPolicyFile(selected);
+      setOrgPolicyStatus(imported);
+      if (imported.raw_yaml) setPolicyYaml(imported.raw_yaml);
+      setPolicyMsg(`Imported organization policy to ${imported.policy_path}`);
+    } catch (err) {
+      setPolicyMsg(`Import error: ${String(err)}`);
+    } finally {
+      setPolicyBusy(null);
     }
   };
 
   const handleClearOrgPolicy = async () => {
     setPolicyMsg(null);
+    setPolicyBusy("clear");
     try {
       const cleared = await invokeClearOrgPolicy();
       setOrgPolicyStatus(cleared);
       setPolicyMsg("Cleared custom org_policy.yaml");
     } catch (err) {
       setPolicyMsg(`Clear error: ${String(err)}`);
+    } finally {
+      setPolicyBusy(null);
     }
   };
 
   const handleRestoreQuarantined = async (item: QuarantineManifest) => {
     setQuarantineMsg(null);
+    setRestoringId(item.quarantine_id);
     try {
       const restored = await invokeRestoreQuarantinedFile(item.quarantine_id);
       setQuarantineMsg(`Restored ${restored.file_name} to ${restored.original_path}`);
@@ -151,54 +194,88 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
       setQuarantined(list);
     } catch (err) {
       setQuarantineMsg(`Restore error: ${String(err)}`);
+    } finally {
+      setRestoringId(null);
     }
   };
 
   const handleStartSidecar = async () => {
     setSidecarMsg(null);
+    setSidecarBusy("start");
     try {
       const s = await invokeStartLocalSidecar(binaryPath, modelPath, useGpu);
       setSidecar(s);
       setSidecarMsg(`Sidecar running at http://${s.host}:${s.port ?? "?"}`);
     } catch (err) {
       setSidecarMsg(String(err));
+    } finally {
+      setSidecarBusy(null);
     }
   };
 
   const handleStopSidecar = async () => {
-    const s = await invokeStopLocalSidecar();
-    setSidecar(s);
-    setSidecarMsg("Sidecar stopped.");
+    setSidecarBusy("stop");
+    try {
+      const s = await invokeStopLocalSidecar();
+      setSidecar(s);
+      setSidecarMsg("Sidecar stopped.");
+    } catch (err) {
+      setSidecarMsg(String(err));
+    } finally {
+      setSidecarBusy(null);
+    }
+  };
+
+  const handleTestSidecar = async () => {
+    setSidecarMsg(null);
+    setSidecarBusy("test");
+    try {
+      const msg = await invokeTestLocalSidecarConnection();
+      setSidecarMsg(msg);
+    } catch (err) {
+      setSidecarMsg(`Connection check: ${String(err)}`);
+    } finally {
+      setSidecarBusy(null);
+    }
   };
 
   const handleUnlockVault = async () => {
     setVaultMsg(null);
+    setVaultBusy("unlock");
     try {
       await vault.open(vaultPassphrase);
       setVaultUnlocked(true);
       setVaultMsg("Stronghold vault unlocked.");
     } catch (err) {
       setVaultMsg(`Unlock error: ${String(err)}`);
+    } finally {
+      setVaultBusy(null);
     }
   };
 
   const handleSaveKey = async () => {
     if (!apiKeyInput.trim()) return;
+    setVaultBusy("save");
     try {
       await vault.setApiKey(provider, apiKeyInput.trim());
       setApiKeyInput("");
       setVaultMsg(`Stored encrypted ${provider} key in Stronghold vault.`);
     } catch (err) {
       setVaultMsg(String(err));
+    } finally {
+      setVaultBusy(null);
     }
   };
 
   const handleTestRedact = async () => {
+    setRedactBusy(true);
     try {
       const res = await invokeRedactPreview(redactInput);
       setRedactOut(res);
     } catch (err) {
       setRedactOut(String(err));
+    } finally {
+      setRedactBusy(false);
     }
   };
 
@@ -242,20 +319,30 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
             Enable GPU Acceleration (Vulkan / Metal)
           </label>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             onClick={handleStartSidecar}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-medium text-white cursor-pointer"
+            disabled={sidecarBusy !== null}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
           >
-            <Play className="w-3.5 h-3.5" />
-            Start Sidecar
+            {sidecarBusy === "start" ? <Spinner className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            {sidecarBusy === "start" ? "Starting..." : "Start Sidecar"}
           </button>
           <button
             onClick={handleStopSidecar}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+            disabled={sidecarBusy !== null}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-slate-200 cursor-pointer"
           >
-            <Square className="w-3.5 h-3.5" />
-            Stop
+            {sidecarBusy === "stop" ? <Spinner className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
+            {sidecarBusy === "stop" ? "Stopping..." : "Stop"}
+          </button>
+          <button
+            onClick={handleTestSidecar}
+            disabled={sidecarBusy !== null}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-slate-200 cursor-pointer"
+          >
+            {sidecarBusy === "test" ? <Spinner className="w-3.5 h-3.5" /> : <Activity className="w-3.5 h-3.5 text-sky-400" />}
+            {sidecarBusy === "test" ? "Testing..." : "Test Connection"}
           </button>
         </div>
         {sidecarMsg && <p className="text-xs text-slate-300 font-mono">{sidecarMsg}</p>}
@@ -291,9 +378,15 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
           />
           <button
             onClick={handleUnlockVault}
-            className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-xs font-medium text-white cursor-pointer"
+            disabled={vaultBusy !== null}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
           >
-            {vaultUnlocked ? "Unlocked" : "Unlock Vault"}
+            {vaultBusy === "unlock" && <Spinner className="w-3.5 h-3.5" />}
+            {vaultBusy === "unlock"
+              ? "Unlocking..."
+              : vaultUnlocked
+              ? "Unlocked"
+              : "Unlock Vault"}
           </button>
         </div>
         <div className="flex gap-2">
@@ -314,11 +407,12 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
             className="flex-1 p-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200"
           />
           <button
-            disabled={!vaultUnlocked}
+            disabled={!vaultUnlocked || vaultBusy !== null}
             onClick={handleSaveKey}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs text-slate-200 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs text-slate-200 cursor-pointer"
           >
-            Save
+            {vaultBusy === "save" && <Spinner className="w-3.5 h-3.5" />}
+            {vaultBusy === "save" ? "Saving..." : "Save"}
           </button>
         </div>
         {vaultMsg && <p className="text-xs text-emerald-300">{vaultMsg}</p>}
@@ -333,9 +427,11 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
           </h3>
           <button
             onClick={handleTestRedact}
-            className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-medium text-white cursor-pointer"
+            disabled={redactBusy}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
           >
-            Test Redactor
+            {redactBusy && <Spinner className="w-3.5 h-3.5" />}
+            {redactBusy ? "Testing..." : "Test Redactor"}
           </button>
         </div>
         <textarea
@@ -407,9 +503,11 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
           />
           <button
             onClick={() => void handleActivateLicense()}
-            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-medium text-white cursor-pointer"
+            disabled={activatingLicense || !licenseInput.trim()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
           >
-            Activate Offline Key
+            {activatingLicense && <Spinner className="w-3.5 h-3.5" />}
+            {activatingLicense ? "Activating..." : "Activate Offline Key"}
           </button>
         </div>
         {licenseMsg && <p className="text-xs text-emerald-300">{licenseMsg}</p>}
@@ -445,21 +543,38 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
         <div className="flex flex-wrap gap-2">
           <button
             onClick={() => void handleSaveOrgPolicy()}
-            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-medium text-white cursor-pointer"
+            disabled={policyBusy !== null}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
           >
-            Save Policy YAML
+            {policyBusy === "save" && <Spinner className="w-3.5 h-3.5" />}
+            {policyBusy === "save" ? "Saving..." : "Save Policy YAML"}
+          </button>
+          <button
+            onClick={() => void handleImportOrgPolicy()}
+            disabled={policyBusy !== null}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-slate-200 cursor-pointer"
+          >
+            {policyBusy === "import" ? (
+              <Spinner className="w-3.5 h-3.5" />
+            ) : (
+              <FolderOpen className="w-3.5 h-3.5" />
+            )}
+            {policyBusy === "import" ? "Importing..." : "Import org_policy.yaml"}
           </button>
           <button
             onClick={() => setPolicyYaml(SAMPLE_ORG_POLICY_YAML)}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+            disabled={policyBusy !== null}
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-slate-200 cursor-pointer"
           >
             Reset to Template
           </button>
           <button
             onClick={() => void handleClearOrgPolicy()}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
+            disabled={policyBusy !== null}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-slate-300 cursor-pointer"
           >
-            Clear Policy
+            {policyBusy === "clear" && <Spinner className="w-3.5 h-3.5" />}
+            {policyBusy === "clear" ? "Clearing..." : "Clear Policy"}
           </button>
         </div>
         {policyMsg && <p className="text-xs text-amber-200">{policyMsg}</p>}
@@ -500,10 +615,15 @@ export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
                 </div>
                 <button
                   onClick={() => void handleRestoreQuarantined(q)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 cursor-pointer shrink-0"
+                  disabled={restoringId === q.quarantine_id}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-700 text-xs text-slate-200 cursor-pointer shrink-0"
                 >
-                  <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
-                  Restore File
+                  {restoringId === q.quarantine_id ? (
+                    <Spinner className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
+                  )}
+                  {restoringId === q.quarantine_id ? "Restoring..." : "Restore File"}
                 </button>
               </div>
             ))}

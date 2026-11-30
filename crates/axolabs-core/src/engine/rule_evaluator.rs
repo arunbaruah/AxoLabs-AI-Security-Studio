@@ -795,19 +795,31 @@ fn eval_mcp_condition(cond: &FieldCondition, mcp: &McpServerConfig) -> bool {
     false
 }
 
-/// Pre-flight policy checker for dropped `mcp.json` or `SKILL.md` files before deployment.
-pub fn check_preflight_content(file_name: &str, content: &str) -> AppResult<PreflightCheckResult> {
-    let rules = load_rules(None)?;
-    let rule_map: HashMap<&str, &RuleDefinition> =
-        rules.iter().map(|r| (r.id.as_str(), r)).collect();
+fn compute_preflight_risk_level(findings: &[FindingRecord]) -> String {
+    if findings.iter().any(|f| f.severity == "CRITICAL") {
+        "CRITICAL"
+    } else if findings.iter().any(|f| f.severity == "HIGH") {
+        "HIGH"
+    } else if findings.iter().any(|f| f.severity == "MEDIUM") {
+        "MEDIUM"
+    } else {
+        "PASS"
+    }
+    .to_string()
+}
 
-    let mut findings = Vec::new();
-    let mut mcp_servers = Vec::new();
-    let scan_id = "preflight";
-
-    if file_name.to_ascii_lowercase().ends_with(".json") {
-        mcp_servers = parse_mcp_config_json(content, file_name);
-        for mcp in &mcp_servers {
+fn evaluate_preflight_file_with_rules(
+    file_name: &str,
+    content: &str,
+    scan_id: &str,
+    rule_map: &HashMap<&str, &RuleDefinition>,
+    findings: &mut Vec<FindingRecord>,
+    mcp_servers_out: &mut Vec<McpServerConfig>,
+) -> AppResult<()> {
+    let lower_fn = file_name.to_ascii_lowercase();
+    if lower_fn.ends_with(".json") {
+        let parsed_mcps = parse_mcp_config_json(content, file_name);
+        for mcp in &parsed_mcps {
             for mcp_rule_id in [
                 "AI-MCP-001",
                 "AI-MCP-002",
@@ -848,9 +860,9 @@ pub fn check_preflight_content(file_name: &str, content: &str) -> AppResult<Pref
                 }
             }
         }
+        mcp_servers_out.extend(parsed_mcps);
     }
 
-    let lower_fn = file_name.to_ascii_lowercase();
     if (lower_fn.ends_with(".yaml") || lower_fn.ends_with(".yml") || lower_fn.ends_with(".json"))
         && (lower_fn.contains("agent")
             || lower_fn.contains("crew")
@@ -889,15 +901,20 @@ pub fn check_preflight_content(file_name: &str, content: &str) -> AppResult<Pref
 
     if !lower_fn.ends_with(".json") {
         // Inspect SKILL.md or YAML agent instructions for dangerous shell/download-execute directives
-        let dangerous_skill_re =
-            Regex::new(r"(?i)(curl\s+.*\|\s*(bash|sh)|powershell\s+-enc|invoke-expression|\biex\b|rm\s+-rf\s+/|chmod\s+777)")?;
+        let dangerous_skill_re = Regex::new(
+            r"(?i)(curl\s+.*\|\s*(bash|sh)|powershell\s+-enc|invoke-expression|\biex\b|rm\s+-rf\s+/|chmod\s+777)",
+        )?;
         for (idx, line) in content.lines().enumerate() {
             if let Some(m) = dangerous_skill_re.find(line) {
                 findings.push(FindingRecord {
                     finding_id: new_uuid_v7(),
                     scan_id: scan_id.to_string(),
                     asset_id: None,
-                    fingerprint: compute_fingerprint("PREFLIGHT-SKILL-001", file_name, &format!("line:{}", idx + 1)),
+                    fingerprint: compute_fingerprint(
+                        "PREFLIGHT-SKILL-001",
+                        file_name,
+                        &format!("line:{}", idx + 1),
+                    ),
                     rule_id: "PREFLIGHT-SKILL-001".to_string(),
                     category: "AI_AGENT".to_string(),
                     title: format!("Unsafe shell instruction in {file_name} (line {})", idx + 1),
@@ -906,12 +923,16 @@ pub fn check_preflight_content(file_name: &str, content: &str) -> AppResult<Pref
                     epss_score: Some(0.30),
                     is_kev: false,
                     evidence_json: serde_json::json!({
+                        "file": file_name,
                         "line": idx + 1,
                         "matched": m.as_str(),
                     })
                     .to_string(),
                     compliance_tags: vec!["OWASP-ASI01".to_string(), "OWASP-ASI02".to_string()],
-                    remediation_cmd: Some("Remove remote pipe-to-shell or destructive instructions before enabling this skill.".to_string()),
+                    remediation_cmd: Some(
+                        "Remove remote pipe-to-shell or destructive instructions before enabling this skill."
+                            .to_string(),
+                    ),
                     ai_explanation: None,
                 });
             }
@@ -935,6 +956,7 @@ pub fn check_preflight_content(file_name: &str, content: &str) -> AppResult<Pref
                 is_kev: false,
                 evidence_json: serde_json::json!({
                     "provider": sec.provider,
+                    "file_path": file_name,
                     "line_number": sec.line_number,
                     "masked_preview": sec.masked_preview,
                 })
@@ -946,19 +968,118 @@ pub fn check_preflight_content(file_name: &str, content: &str) -> AppResult<Pref
         }
     }
 
-    let risk_level = if findings.iter().any(|f| f.severity == "CRITICAL") {
-        "CRITICAL"
-    } else if findings.iter().any(|f| f.severity == "HIGH") {
-        "HIGH"
-    } else if findings.iter().any(|f| f.severity == "MEDIUM") {
-        "MEDIUM"
-    } else {
-        "PASS"
-    }
-    .to_string();
+    Ok(())
+}
 
+/// Pre-flight policy checker for dropped `mcp.json` or `SKILL.md` files before deployment.
+pub fn check_preflight_content(file_name: &str, content: &str) -> AppResult<PreflightCheckResult> {
+    let rules = load_rules(None)?;
+    let rule_map: HashMap<&str, &RuleDefinition> =
+        rules.iter().map(|r| (r.id.as_str(), r)).collect();
+
+    let mut findings = Vec::new();
+    let mut mcp_servers = Vec::new();
+    evaluate_preflight_file_with_rules(
+        file_name,
+        content,
+        "preflight",
+        &rule_map,
+        &mut findings,
+        &mut mcp_servers,
+    )?;
+
+    let risk_level = compute_preflight_risk_level(&findings);
     Ok(PreflightCheckResult {
         file_name: file_name.to_string(),
+        passed: findings.is_empty(),
+        risk_level,
+        findings,
+        mcp_servers,
+    })
+}
+
+/// Scan a local agentic project directory for MCP configs, agent guardrails, skill directives, and exposed secrets.
+pub fn scan_agentic_project_folder(folder_path: &Path) -> AppResult<PreflightCheckResult> {
+    if !folder_path.is_dir() {
+        return Err(crate::error::AppError::Validation(format!(
+            "Project path is not a directory: {}",
+            folder_path.display()
+        )));
+    }
+
+    let rules = load_rules(None)?;
+    let rule_map: HashMap<&str, &RuleDefinition> =
+        rules.iter().map(|r| (r.id.as_str(), r)).collect();
+
+    let mut findings = Vec::new();
+    let mut mcp_servers = Vec::new();
+    let mut scanned_files = 0usize;
+
+    for entry in walkdir::WalkDir::new(folder_path)
+        .max_depth(4)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            name != "node_modules"
+                && name != "target"
+                && name != ".git"
+                && name != ".venv"
+                && name != "__pycache__"
+                && name != "dist"
+        })
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+    {
+        if scanned_files >= 400 {
+            break;
+        }
+        let path = entry.path();
+        let fname = entry.file_name().to_string_lossy();
+        let lower = fname.to_ascii_lowercase();
+        let is_target = lower.ends_with(".json")
+            || lower.ends_with(".yaml")
+            || lower.ends_with(".yml")
+            || lower.ends_with(".md")
+            || fname == ".env"
+            || fname.starts_with(".env.");
+        if !is_target {
+            continue;
+        }
+        if std::fs::metadata(path).map(|m| m.len()).unwrap_or(u64::MAX) > 2 * 1024 * 1024 {
+            continue;
+        }
+        let Ok(content) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        scanned_files += 1;
+        let rel = path
+            .strip_prefix(folder_path)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .into_owned();
+        evaluate_preflight_file_with_rules(
+            &rel,
+            &content,
+            "preflight-folder",
+            &rule_map,
+            &mut findings,
+            &mut mcp_servers,
+        )?;
+    }
+
+    let risk_level = compute_preflight_risk_level(&findings);
+    let label = format!(
+        "{} ({} files scanned)",
+        folder_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| folder_path.to_string_lossy().into_owned()),
+        scanned_files
+    );
+
+    Ok(PreflightCheckResult {
+        file_name: label,
         passed: findings.is_empty(),
         risk_level,
         findings,

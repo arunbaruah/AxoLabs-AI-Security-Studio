@@ -29,6 +29,7 @@ import type {
   SuppressionRecord,
 } from "./types/audit";
 import { ExecutiveDashboard } from "./components/dashboard/ExecutiveDashboard";
+import { Spinner } from "./components/common/Spinner";
 
 const AttackPathGraph = lazy(() =>
   import("./components/attack-paths/AttackPathGraph").then((m) => ({
@@ -75,16 +76,26 @@ export function App() {
   const [suppressions, setSuppressions] = useState<SuppressionRecord[]>([]);
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [synthesizingBrief, setSynthesizingBrief] = useState(false);
+  const [loadingScan, setLoadingScan] = useState(false);
   const [progress, setProgress] = useState<ScanProgressEvent | null>(null);
   const [executiveBrief, setExecutiveBrief] = useState<ExecutiveBrief | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const loadScanDetails = useCallback(async (scanId: string) => {
-    const details = await invokeGetScanDetails(scanId);
-    setActiveScan(details.scan);
-    setFindings(details.findings);
-    setAttackPaths(details.attack_paths);
-    setAssetCount(details.assets.length);
+    setLoadingScan(true);
+    setBannerError(null);
+    try {
+      const details = await invokeGetScanDetails(scanId);
+      setActiveScan(details.scan);
+      setFindings(details.findings);
+      setAttackPaths(details.attack_paths);
+      setAssetCount(details.assets.length);
+    } catch (err) {
+      setBannerError(String(err));
+    } finally {
+      setLoadingScan(false);
+    }
   }, []);
 
   const refreshHistory = useCallback(async () => {
@@ -158,6 +169,8 @@ export function App() {
 
   const handleGenerateBrief = async () => {
     if (!activeScan) return;
+    setSynthesizingBrief(true);
+    setBannerError(null);
     try {
       const brief = await invokeSynthesizeExecutiveBrief(
         activeScan.scan_id,
@@ -167,6 +180,8 @@ export function App() {
       setExecutiveBrief(brief);
     } catch (err) {
       setBannerError(String(err));
+    } finally {
+      setSynthesizingBrief(false);
     }
   };
 
@@ -245,25 +260,34 @@ export function App() {
             {navItems.find((n) => n.id === tab)?.label}
           </div>
           {scans.length > 0 && (
-            <select
-              value={activeScan?.scan_id ?? ""}
-              onChange={(e) => {
-                if (e.target.value) {
-                  void loadScanDetails(e.target.value);
-                }
-              }}
-              className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200"
-            >
-              <option value="" disabled>
-                Load saved scan ({scans.length} available)...
-              </option>
-              {scans.map((s) => (
-                <option key={s.scan_id} value={s.scan_id}>
-                  Scan {new Date(s.started_at * 1000).toLocaleString()} (Score:{" "}
-                  {s.overall_score ?? "—"})
+            <div className="flex items-center gap-2">
+              {loadingScan && (
+                <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+                  <Spinner className="w-3.5 h-3.5 text-emerald-400" label="Loading scan" />
+                  Loading scan...
+                </span>
+              )}
+              <select
+                value={activeScan?.scan_id ?? ""}
+                disabled={loadingScan}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    void loadScanDetails(e.target.value);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 disabled:opacity-60"
+              >
+                <option value="" disabled>
+                  Load saved scan ({scans.length} available)...
                 </option>
-              ))}
-            </select>
+                {scans.map((s) => (
+                  <option key={s.scan_id} value={s.scan_id}>
+                    Scan {new Date(s.started_at * 1000).toLocaleString()} (Score:{" "}
+                    {s.overall_score ?? "—"})
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
         </header>
 
@@ -288,6 +312,7 @@ export function App() {
                 attackPaths={attackPaths}
                 assetCount={assetCount}
                 scanning={scanning}
+                synthesizingBrief={synthesizingBrief}
                 progress={progress}
                 executiveBrief={executiveBrief}
                 licenseStatus={licenseStatus}

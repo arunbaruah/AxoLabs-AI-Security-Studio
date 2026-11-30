@@ -124,3 +124,16 @@
   - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors)
   - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed
   - `axolabs-audit inspect-model --help`: verified `<FILE_OR_FOLDER>` and `--reference <CLEAN_FILE_OR_FOLDER>`
+
+### Core Crate Rename & UI Busy States Refactor — `[x] COMPLETED`
+- **Timestamp:** 2026-11-30T15:47:00+05:30
+- **Files Created/Modified:**
+  - Renamed `crates/aegis-core` -> `crates/axolabs-core` (`axolabs_core::`) across `Cargo.toml`, `crates/axolabs-core/Cargo.toml`, `crates/axolabs-cli/Cargo.toml`, `crates/axolabs-cli/src/main.rs`, `src-tauri/Cargo.toml`, and `src-tauri/src/lib.rs`
+  - Added `scan_agentic_project_folder`, `test_local_sidecar_connection`, and `import_org_policy_file` IPC/core support
+  - Created `src/components/common/Spinner.tsx` and wired `<Spinner />` + `try / finally` busy states across `App.tsx`, `ExecutiveDashboard.tsx`, `DriftView.tsx`, `PreflightChecker.tsx`, `FindingsExplorer.tsx`, and `SettingsView.tsx`
+- **Verification:**
+  - `cargo clippy --workspace -- -D warnings`: passed (0 warnings)
+  - `cargo test --workspace`: 62/62 Rust tests passed (`axolabs-core` 59, `license` 2, `axolabs-cli` 1)
+  - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors)
+  - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed
+  - `cargo run --bin axolabs-audit -- --help`: verified clean execution against `axolabs-core`

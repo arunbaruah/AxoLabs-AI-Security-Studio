@@ -1,13 +1,13 @@
-use aegis_core::ai::redactor::RedactionContext;
-use aegis_core::collectors::model_provenance::ProvenanceCheckOutcome;
-use aegis_core::collectors::weight_inspector::{
+use axolabs_core::ai::redactor::RedactionContext;
+use axolabs_core::collectors::model_provenance::ProvenanceCheckOutcome;
+use axolabs_core::collectors::weight_inspector::{
     diff_model_weights, inspect_model_with_provenance, ModelWeightDiffResult,
     ModelWeightInspectionResult,
 };
-use aegis_core::db::{DatabaseManager, FindingRecord};
-use aegis_core::engine::org_policy::{load_org_policy_from_path, OrgPolicy};
-use aegis_core::engine::{evaluate_and_persist_scan_with_policy, run_full_audit_pipeline};
-use aegis_core::reporting::{export_scan_report, filter_findings_by_min_severity, ReportFormat};
+use axolabs_core::db::{DatabaseManager, FindingRecord};
+use axolabs_core::engine::org_policy::{load_org_policy_from_path, OrgPolicy};
+use axolabs_core::engine::{evaluate_and_persist_scan_with_policy, run_full_audit_pipeline};
+use axolabs_core::reporting::{export_scan_report, filter_findings_by_min_severity, ReportFormat};
 use clap::{Parser, Subcommand, ValueEnum};
 use license::{
     activate_current_license, get_current_license_status, LicenseStatus, EDITION_ENTERPRISE,

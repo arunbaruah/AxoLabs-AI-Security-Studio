@@ -15,7 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-aegis-core = { path = "../crates/aegis-core" }
+axolabs-core = { path = "../crates/axolabs-core" }
 chrono = { version = "0.4", features = ["serde"] }
 license = { path = "../crates/license" }
 serde = { version = "1", features = ["derive"] }
