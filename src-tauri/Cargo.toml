@@ -1,8 +1,8 @@
 [package]
 name = "ai-security-auditor"
 version = "0.1.0"
-description = "Local-First AI Security Audit Platform"
-authors = ["AegisAI Security Engineering"]
+description = "AxoLabs AI Security Studio — Local-First AI Security Audit Platform"
+authors = ["AxoLabs AI"]
 edition = "2021"
 rust-version = "1.90"
 

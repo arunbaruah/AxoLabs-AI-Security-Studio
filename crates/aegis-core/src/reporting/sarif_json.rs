@@ -52,7 +52,7 @@ pub fn generate_sarif_2_1_0(
             "level": sarif_level(&f.severity),
             "message": { "text": format!("{} | Evidence: {}", title, evidence) },
             "fingerprints": {
-                "aegisFingerprint/v1": f.fingerprint,
+                "axolabsFingerprint/v1": f.fingerprint,
             },
             "properties": {
                 "severity": f.severity,
@@ -70,9 +70,9 @@ pub fn generate_sarif_2_1_0(
         "runs": [{
             "tool": {
                 "driver": {
-                    "name": "AegisAI Security Auditor",
+                    "name": "AxoLabs AI Security Studio",
                     "version": "0.1.0",
-                    "informationUri": "https://aegisai.local",
+                    "informationUri": "https://axolabs.in",
                     "rules": rules,
                 }
             },
@@ -113,6 +113,8 @@ pub fn generate_json_report(
     }
 
     let payload = serde_json::json!({
+        "tool": "AxoLabs AI Security Studio",
+        "title": "AxoLabs AI Security Studio — Security Audit Report",
         "sanitized": sanitize,
         "scan": scan,
         "findings": out_findings,

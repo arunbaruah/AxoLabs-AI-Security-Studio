@@ -245,7 +245,7 @@ pub fn generate_html_report(
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>AegisAI Security Audit Report — {scan_id}</title>
+<title>AxoLabs AI Security Studio — Security Audit Report — {scan_id}</title>
 <style>
   body {{ font-family: system-ui, -apple-system, sans-serif; margin: 2rem; color: #0f172a; background: #fff; }}
   h1, h2 {{ color: #0f172a; border-bottom: 1px solid #cbd5e1; padding-bottom: 0.4rem; }}
@@ -275,7 +275,7 @@ pub fn generate_html_report(
 </style>
 </head>
 <body>
-  <h1>AegisAI Security Audit Report</h1>
+  <h1>AxoLabs AI Security Studio — Security Audit Report</h1>
   <p><strong>Scan ID:</strong> <code>{scan_id}</code> &bull; <strong>Scan Date:</strong> {scan_date} &bull; <strong>Host:</strong> {safe_host} &bull; <strong>Sanitized:</strong> {sanitized}</p>
   <div class="meta">
     <div class="stat"><div>Security Score</div><h2>{score}/100</h2></div>

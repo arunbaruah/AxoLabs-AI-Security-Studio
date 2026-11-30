@@ -160,7 +160,7 @@ export function listenScanProgress(
  */
 export class StrongholdKeyVault {
   private stronghold: Stronghold | null = null;
-  private readonly clientName = "aegisai-byok-client";
+  private readonly clientName = "axolabs-byok-client";
 
   async open(passphrase: string): Promise<void> {
     const [{ Stronghold }, vaultPath] = await Promise.all([

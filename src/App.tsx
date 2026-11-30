@@ -167,15 +167,17 @@ export function App() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex">
       {/* Sidebar */}
-      <aside className="w-60 border-r border-slate-800 bg-slate-950/90 p-4 flex flex-col justify-between shrink-0">
+      <aside className="w-64 border-r border-slate-800 bg-slate-950/90 p-4 flex flex-col justify-between shrink-0">
         <div className="space-y-6">
           <div className="flex items-center gap-2.5 px-1">
-            <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30">
+            <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 shrink-0">
               <Shield className="w-5 h-5 text-emerald-400" />
             </div>
-            <div>
-              <h1 className="text-sm font-bold tracking-tight">AegisAI</h1>
-              <p className="text-[11px] text-slate-400">Local-First Auditor</p>
+            <div className="min-w-0">
+              <h1 className="text-sm font-bold leading-tight tracking-tight text-slate-100">
+                AxoLabs AI Security Studio
+              </h1>
+              <p className="text-[11px] text-slate-400 mt-0.5">By AxoLabs AI</p>
             </div>
           </div>
 

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AegisAI Security Auditor",
+  "productName": "AxoLabs AI Security Studio",
   "version": "0.1.0",
-  "identifier": "com.aegisai.security-auditor",
+  "identifier": "in.axolabs.securitystudio",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -13,7 +13,7 @@
     "withGlobalTauri": false,
     "windows": [
       {
-        "title": "AegisAI — Local-First AI Security Auditor",
+        "title": "AxoLabs AI Security Studio — Local-First AI Security Auditor",
         "width": 1360,
         "height": 860,
         "minWidth": 1024,

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Least-privilege IPC capabilities for AegisAI Security Auditor",
+  "description": "Least-privilege IPC capabilities for AxoLabs AI Security Studio",
   "windows": ["main"],
   "permissions": [
     "core:default",

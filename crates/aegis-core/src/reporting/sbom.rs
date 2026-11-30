@@ -27,7 +27,7 @@ pub fn generate_cyclonedx_sbom(
             "version": asset.version.clone().unwrap_or_else(|| "unknown".to_string()),
             "purl": asset.purl,
             "properties": [
-                { "name": "aegis:asset_type", "value": asset.asset_type },
+                { "name": "axolabs:asset_type", "value": asset.asset_type },
             ]
         }));
     }
@@ -39,8 +39,8 @@ pub fn generate_cyclonedx_sbom(
         "version": 1,
         "metadata": {
             "tools": [{
-                "vendor": "AegisAI",
-                "name": "AegisAI Security Auditor",
+                "vendor": "AxoLabs AI",
+                "name": "AxoLabs AI Security Studio",
                 "version": "0.1.0"
             }],
             "component": {

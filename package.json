@@ -1,7 +1,8 @@
 {
-  "name": "ai-security-auditor",
+  "name": "axolabs-ai-security-studio",
   "private": true,
   "version": "0.1.0",
+  "description": "AxoLabs AI Security Studio — Local-First AI & Host Security Audit Platform",
   "type": "module",
   "scripts": {
     "dev": "vite",

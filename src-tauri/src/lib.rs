@@ -440,7 +440,7 @@ pub fn run() {
             let data_dir = app
                 .path()
                 .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("aegisai-auditor"));
+                .unwrap_or_else(|_| std::env::temp_dir().join("axolabs-security-studio"));
             std::fs::create_dir_all(&data_dir)?;
 
             let salt_path = data_dir.join("stronghold_salt.txt");

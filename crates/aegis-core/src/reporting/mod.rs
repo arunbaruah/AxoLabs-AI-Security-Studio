@@ -83,7 +83,7 @@ pub fn export_scan_report(
         content,
         sha256,
         sanitized: sanitize,
-        suggested_filename: format!("aegisai_audit_{short_id}{suffix}.{ext}"),
+        suggested_filename: format!("axolabs_security_audit_{short_id}{suffix}.{ext}"),
     })
 }
 
@@ -167,6 +167,12 @@ mod tests {
         let (db, scan_id, ctx) = fixture_db();
         let sanitized =
             export_scan_report(&db, &scan_id, ReportFormat::Html, true, &ctx).expect("html");
+        assert!(sanitized
+            .suggested_filename
+            .starts_with("axolabs_security_audit_"));
+        assert!(sanitized
+            .content
+            .contains("AxoLabs AI Security Studio — Security Audit Report"));
         assert!(!sanitized.content.contains("alice_sec"));
         assert!(!sanitized.content.contains("192.168.1.50"));
         assert!(sanitized.content.contains("[USER_1]"));
@@ -187,8 +193,15 @@ mod tests {
         let (db, scan_id, ctx) = fixture_db();
         let exported =
             export_scan_report(&db, &scan_id, ReportFormat::Sarif, true, &ctx).expect("sarif");
+        assert!(exported
+            .suggested_filename
+            .starts_with("axolabs_security_audit_"));
         let val: serde_json::Value = serde_json::from_str(&exported.content).expect("json");
         assert_eq!(val["version"], "2.1.0");
+        assert_eq!(
+            val["runs"][0]["tool"]["driver"]["name"],
+            "AxoLabs AI Security Studio"
+        );
         assert_eq!(val["runs"][0]["results"][0]["ruleId"], "SEC-KEY-001");
         assert_eq!(val["runs"][0]["results"][0]["level"], "error");
         assert!(!exported.content.contains("alice_sec"));
