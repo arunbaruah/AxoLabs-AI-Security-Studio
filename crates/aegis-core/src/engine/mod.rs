@@ -1,6 +1,7 @@
 pub mod attack_path;
 pub mod cve_matcher;
 pub mod drift_engine;
+pub mod org_policy;
 pub mod risk_scorer;
 pub mod rule_evaluator;
 
@@ -26,6 +27,23 @@ pub fn evaluate_and_persist_scan(
     started_at: i64,
     telemetry: &FullTelemetry,
 ) -> AppResult<FullAuditResult> {
+    let policy_opt = if license::get_current_license_status().has_feature("org_policy") {
+        org_policy::default_org_policy_path()
+            .ok()
+            .and_then(|p| org_policy::load_org_policy_from_path(&p).ok().flatten())
+    } else {
+        None
+    };
+    evaluate_and_persist_scan_with_policy(db, started_at, telemetry, policy_opt.as_ref())
+}
+
+/// Evaluate collected telemetry with an optional explicit `OrgPolicy`.
+pub fn evaluate_and_persist_scan_with_policy(
+    db: &mut DatabaseManager,
+    started_at: i64,
+    telemetry: &FullTelemetry,
+    policy: Option<&org_policy::OrgPolicy>,
+) -> AppResult<FullAuditResult> {
     let rules = rule_evaluator::load_rules(None)?;
     let mut findings = rule_evaluator::evaluate_rules(&telemetry.scan_id, telemetry, &rules);
     let cve_findings = cve_matcher::match_purls_against_threat_intel(
@@ -35,9 +53,20 @@ pub fn evaluate_and_persist_scan(
     )?;
     findings.extend(cve_findings);
 
-    let attack_paths = attack_path::evaluate_attack_paths(&telemetry.scan_id, telemetry, &findings)?;
-    let suppressions = db.list_suppressions()?;
     let now_ts = chrono::Utc::now().timestamp();
+    let mut suppressions = db.list_suppressions()?;
+    if let Some(pol) = policy {
+        org_policy::apply_org_policy(
+            &telemetry.scan_id,
+            telemetry,
+            pol,
+            &mut findings,
+            &mut suppressions,
+            now_ts,
+        );
+    }
+
+    let attack_paths = attack_path::evaluate_attack_paths(&telemetry.scan_id, telemetry, &findings)?;
     let risk_summary = risk_scorer::compute_risk_summary(&findings, &attack_paths, &suppressions, now_ts);
 
     let mut hasher = Sha256::new();

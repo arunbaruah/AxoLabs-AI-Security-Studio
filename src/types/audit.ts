@@ -273,9 +273,40 @@ export interface ExecutiveBrief {
   redacted_payload_verified: boolean;
 }
 
-export type ReportFormat = "html" | "sarif" | "json" | "cyclonedx";
+export type ReportFormat = "html" | "sarif" | "json" | "cyclonedx" | "aibom";
 
 export type MinReportSeverity = "ALL" | "MEDIUM" | "HIGH" | "CRITICAL";
+
+export interface LicenseStatus {
+  edition: string;
+  is_enterprise: boolean;
+  valid: boolean;
+  license_id: string | null;
+  org_name: string | null;
+  tier: string | null;
+  seats: number | null;
+  issued_at: number | null;
+  expires_at: number | null;
+  features: string[];
+  license_path: string;
+  error: string | null;
+}
+
+export interface OrgPolicy {
+  policy_name?: string | null;
+  approved_browser_extensions: string[];
+  banned_ai_providers: string[];
+  banned_mcp_domains: string[];
+  require_disk_encryption: boolean;
+  min_passing_score?: number | null;
+}
+
+export interface OrgPolicyStatus {
+  policy_loaded: boolean;
+  policy_path: string;
+  policy: OrgPolicy | null;
+  raw_yaml: string | null;
+}
 
 export interface ExportedReport {
   format: ReportFormat;

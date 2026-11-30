@@ -10,8 +10,10 @@ import type {
   ExecutiveBrief,
   FullAuditResult,
   HealthCheckResponse,
+  LicenseStatus,
   LlmProviderMode,
   MinReportSeverity,
+  OrgPolicyStatus,
   Phase1Telemetry,
   PreflightCheckResult,
   QuarantineManifest,
@@ -211,6 +213,26 @@ export async function invokeApplyConfigPatch(findingId: string): Promise<ConfigP
 
 export async function invokeVerifyFindingFix(findingId: string): Promise<VerifyFixResult> {
   return invoke<VerifyFixResult>("verify_finding_fix", { findingId });
+}
+
+export async function invokeGetLicenseStatus(): Promise<LicenseStatus> {
+  return invoke<LicenseStatus>("get_license_status");
+}
+
+export async function invokeActivateLicense(licenseKey: string): Promise<LicenseStatus> {
+  return invoke<LicenseStatus>("activate_license", { licenseKey });
+}
+
+export async function invokeGetOrgPolicy(): Promise<OrgPolicyStatus> {
+  return invoke<OrgPolicyStatus>("get_org_policy");
+}
+
+export async function invokeSaveOrgPolicy(yamlContent: string): Promise<OrgPolicyStatus> {
+  return invoke<OrgPolicyStatus>("save_org_policy", { yamlContent });
+}
+
+export async function invokeClearOrgPolicy(): Promise<OrgPolicyStatus> {
+  return invoke<OrgPolicyStatus>("clear_org_policy");
 }
 
 export async function invokeListScanAssets(scanId: string): Promise<AssetRecord[]> {

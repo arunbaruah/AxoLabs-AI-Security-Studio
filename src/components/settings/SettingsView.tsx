@@ -1,18 +1,67 @@
 import { useEffect, useState } from "react";
-import { Archive, Cpu, KeyRound, RotateCcw, Shield, Play, Square } from "lucide-react";
-import type { ByokProvider, QuarantineManifest, SidecarStatus } from "../../types/audit";
+import {
+  Archive,
+  Award,
+  Cpu,
+  FileCode2,
+  KeyRound,
+  RotateCcw,
+  Shield,
+  Play,
+  Square,
+} from "lucide-react";
+import type {
+  ByokProvider,
+  LicenseStatus,
+  OrgPolicyStatus,
+  QuarantineManifest,
+  SidecarStatus,
+} from "../../types/audit";
 import {
   StrongholdKeyVault,
+  invokeActivateLicense,
+  invokeClearOrgPolicy,
   invokeEnsureVaultReady,
+  invokeGetLicenseStatus,
+  invokeGetOrgPolicy,
   invokeGetSidecarStatus,
   invokeListQuarantinedFiles,
   invokeRedactPreview,
   invokeRestoreQuarantinedFile,
+  invokeSaveOrgPolicy,
   invokeStartLocalSidecar,
   invokeStopLocalSidecar,
 } from "../../hooks/useTauri";
 
-export function SettingsView() {
+const SAMPLE_ORG_POLICY_YAML = `policy_name: Enterprise Security Baseline
+approved_browser_extensions:
+  - ghbmnnjooekpmoecnnnilnnbdlolhkhi
+banned_ai_providers:
+  - deepseek
+banned_mcp_domains:
+  - untrusted-mcp.example
+require_disk_encryption: true
+min_passing_score: 80
+`;
+
+interface Props {
+  licenseStatus: LicenseStatus | null;
+  onLicenseUpdated: (status: LicenseStatus) => void;
+}
+
+export function SettingsView({ licenseStatus, onLicenseUpdated }: Props) {
+  const isEnterprise = Boolean(licenseStatus?.is_enterprise && licenseStatus.valid);
+  const hasFeature = (feat: string) =>
+    isEnterprise && (licenseStatus?.features.includes("*") || licenseStatus?.features.includes(feat));
+
+  // License activation state
+  const [licenseInput, setLicenseInput] = useState("");
+  const [licenseMsg, setLicenseMsg] = useState<string | null>(null);
+
+  // Organization Policy state
+  const [orgPolicyStatus, setOrgPolicyStatus] = useState<OrgPolicyStatus | null>(null);
+  const [policyYaml, setPolicyYaml] = useState(SAMPLE_ORG_POLICY_YAML);
+  const [policyMsg, setPolicyMsg] = useState<string | null>(null);
   const [sidecar, setSidecar] = useState<SidecarStatus | null>(null);
   const [binaryPath, setBinaryPath] = useState("src-tauri/binaries/llama-server");
   const [modelPath, setModelPath] = useState("models/qwen2.5-3b-instruct-q4_k_m.gguf");
@@ -45,7 +94,53 @@ export function SettingsView() {
     invokeListQuarantinedFiles()
       .then(setQuarantined)
       .catch(() => {});
-  }, []);
+    invokeGetLicenseStatus()
+      .then(onLicenseUpdated)
+      .catch(() => {});
+    invokeGetOrgPolicy()
+      .then((st) => {
+        setOrgPolicyStatus(st);
+        if (st.raw_yaml) setPolicyYaml(st.raw_yaml);
+      })
+      .catch(() => {});
+  }, [onLicenseUpdated]);
+
+  const handleActivateLicense = async () => {
+    setLicenseMsg(null);
+    if (!licenseInput.trim()) return;
+    try {
+      const updated = await invokeActivateLicense(licenseInput.trim());
+      onLicenseUpdated(updated);
+      setLicenseInput("");
+      setLicenseMsg(
+        `Activated ${updated.edition} for ${updated.org_name ?? "Organization"}`
+      );
+    } catch (err) {
+      setLicenseMsg(`Activation failed: ${String(err)}`);
+    }
+  };
+
+  const handleSaveOrgPolicy = async () => {
+    setPolicyMsg(null);
+    try {
+      const saved = await invokeSaveOrgPolicy(policyYaml);
+      setOrgPolicyStatus(saved);
+      setPolicyMsg(`Saved organization policy to ${saved.policy_path}`);
+    } catch (err) {
+      setPolicyMsg(`Policy error: ${String(err)}`);
+    }
+  };
+
+  const handleClearOrgPolicy = async () => {
+    setPolicyMsg(null);
+    try {
+      const cleared = await invokeClearOrgPolicy();
+      setOrgPolicyStatus(cleared);
+      setPolicyMsg("Cleared custom org_policy.yaml");
+    } catch (err) {
+      setPolicyMsg(`Clear error: ${String(err)}`);
+    }
+  };
 
   const handleRestoreQuarantined = async (item: QuarantineManifest) => {
     setQuarantineMsg(null);
@@ -168,10 +263,20 @@ export function SettingsView() {
 
       {/* Stronghold BYOK Vault */}
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
-        <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-          <KeyRound className="w-4 h-4 text-violet-400" />
-          Stronghold BYOK Key Vault (Argon2 Encrypted)
-        </h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-violet-400" />
+            Stronghold BYOK Key Vault (Argon2 Encrypted)
+          </h3>
+          {!hasFeature("byok_cloud") && (
+            <span
+              title="Enterprise Feature — cloud BYOK brief synthesis requires Enterprise license; local llama-server is free"
+              className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-medium"
+            >
+              Enterprise Feature
+            </span>
+          )}
+        </div>
         <p className="text-xs text-slate-400">
           Optional cloud keys for executive briefs. Outbound payloads are gated by the 4-stage
           Zero-Leak Redactor.
@@ -244,6 +349,120 @@ export function SettingsView() {
             {redactOut}
           </pre>
         )}
+      </section>
+
+      {/* License & Edition Card */}
+      <section className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+            <Award className="w-4 h-4 text-emerald-400" />
+            License &amp; Edition
+          </h3>
+          <span
+            className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+              isEnterprise
+                ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                : "bg-slate-800 text-slate-300 border-slate-700"
+            }`}
+          >
+            {isEnterprise
+              ? `Enterprise Edition (Licensed to ${licenseStatus?.org_name ?? "Org"})`
+              : "Community Edition (AGPLv3)"}
+          </span>
+        </div>
+        <p className="text-xs text-slate-400">
+          100% offline Ed25519 verification (`~/.axolabs/license.key`) — zero telemetry or phone-home
+          checks. Community Edition includes all core host/CVE/MCP/Model scans, quarantine, and
+          HTML/JSON reports.
+        </p>
+        {isEnterprise && licenseStatus && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs bg-slate-950/70 border border-slate-800 rounded-lg p-3">
+            <div>
+              <span className="text-slate-400">Organization:</span>{" "}
+              <strong className="text-slate-200">{licenseStatus.org_name}</strong>
+            </div>
+            <div>
+              <span className="text-slate-400">Seats:</span>{" "}
+              <strong className="text-slate-200">{licenseStatus.seats ?? "—"}</strong>
+            </div>
+            <div>
+              <span className="text-slate-400">Expires:</span>{" "}
+              <strong className="text-slate-200">
+                {licenseStatus.expires_at
+                  ? new Date(licenseStatus.expires_at * 1000).toLocaleDateString()
+                  : "—"}
+              </strong>
+            </div>
+            <div className="md:col-span-3 text-[11px] text-emerald-300 font-mono">
+              Features: {licenseStatus.features.join(", ")}
+            </div>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <input
+            value={licenseInput}
+            onChange={(e) => setLicenseInput(e.target.value)}
+            placeholder="Paste offline AXO1.<payload>.<signature> Enterprise key..."
+            className="flex-1 min-w-[260px] p-2 rounded-lg bg-slate-950 border border-slate-700 font-mono text-xs text-slate-200"
+          />
+          <button
+            onClick={() => void handleActivateLicense()}
+            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-medium text-white cursor-pointer"
+          >
+            Activate Offline Key
+          </button>
+        </div>
+        {licenseMsg && <p className="text-xs text-emerald-300">{licenseMsg}</p>}
+      </section>
+
+      {/* Organization Policy Profile (org_policy.yaml) */}
+      <section className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+            <FileCode2 className="w-4 h-4 text-amber-400" />
+            Custom Organization Policy Profile (org_policy.yaml)
+          </h3>
+          <div className="flex items-center gap-2">
+            {!hasFeature("org_policy") && (
+              <span
+                title="Enterprise Feature — org_policy.yaml enforcement requires Enterprise license"
+                className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-medium"
+              >
+                Enterprise Feature
+              </span>
+            )}
+            <span className="text-xs text-slate-400">
+              {orgPolicyStatus?.policy_loaded ? "Active Policy Loaded" : "No Custom Policy"}
+            </span>
+          </div>
+        </div>
+        <textarea
+          rows={8}
+          value={policyYaml}
+          onChange={(e) => setPolicyYaml(e.target.value)}
+          className="w-full p-2.5 rounded-lg bg-slate-950 border border-slate-700 font-mono text-xs text-slate-200"
+        />
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => void handleSaveOrgPolicy()}
+            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-medium text-white cursor-pointer"
+          >
+            Save Policy YAML
+          </button>
+          <button
+            onClick={() => setPolicyYaml(SAMPLE_ORG_POLICY_YAML)}
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+          >
+            Reset to Template
+          </button>
+          <button
+            onClick={() => void handleClearOrgPolicy()}
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
+          >
+            Clear Policy
+          </button>
+        </div>
+        {policyMsg && <p className="text-xs text-amber-200">{policyMsg}</p>}
       </section>
 
       {/* Safe File Quarantine Vault */}

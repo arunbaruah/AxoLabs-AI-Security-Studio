@@ -12,6 +12,9 @@ use aegis_core::db::{
     ScanRecord, SuppressionRecord,
 };
 use aegis_core::engine::drift_engine::{compute_scan_diff, DriftDiff};
+use aegis_core::engine::org_policy::{
+    default_org_policy_path, load_org_policy_from_path, save_org_policy_yaml, OrgPolicyStatus,
+};
 use aegis_core::engine::risk_scorer::compute_risk_summary;
 use aegis_core::engine::rule_evaluator::{
     check_preflight_content, load_rules, PreflightCheckResult, RuleDefinition,
@@ -352,6 +355,15 @@ fn upsert_suppression(
     Ok(None)
 }
 
+fn require_enterprise_feature(feature: &str) -> Result<(), IpcError> {
+    license::get_current_license_status()
+        .require_feature(feature)
+        .map_err(|e| IpcError {
+            code: "ENTERPRISE_LICENSE_REQUIRED".to_string(),
+            message: e.to_string(),
+        })
+}
+
 #[tauri::command]
 fn bulk_upsert_suppressions(
     state: State<'_, AppState>,
@@ -361,6 +373,7 @@ fn bulk_upsert_suppressions(
     expires_at: Option<i64>,
     scan_id: Option<String>,
 ) -> Result<Option<ScanRecord>, IpcError> {
+    require_enterprise_feature("auto_patch")?;
     if fingerprints.is_empty() {
         return Err(IpcError {
             code: "VALIDATION_ERROR".to_string(),
@@ -511,6 +524,9 @@ async fn synthesize_executive_brief(
     provider: LlmProviderMode,
     api_key: String,
 ) -> Result<ExecutiveBrief, IpcError> {
+    if !matches!(provider, LlmProviderMode::LocalSidecar) {
+        require_enterprise_feature("byok_cloud")?;
+    }
     let (score, findings) = {
         let db = state.db.lock().map_err(|_| IpcError {
             code: "LOCK_POISONED".to_string(),
@@ -547,6 +563,11 @@ fn export_report(
     sanitize: bool,
     min_severity: Option<String>,
 ) -> Result<ExportedReport, IpcError> {
+    match format {
+        ReportFormat::Aibom => require_enterprise_feature("aibom")?,
+        ReportFormat::Sarif => require_enterprise_feature("pdf_sarif")?,
+        ReportFormat::Html | ReportFormat::Json | ReportFormat::Cyclonedx => {}
+    }
     let db = state.db.lock().map_err(|_| IpcError {
         code: "LOCK_POISONED".to_string(),
         message: "Database lock poisoned".to_string(),
@@ -606,12 +627,70 @@ fn apply_config_patch(
     state: State<'_, AppState>,
     finding_id: String,
 ) -> Result<ConfigPatchPreview, IpcError> {
+    require_enterprise_feature("auto_patch")?;
     let db = state.db.lock().map_err(|_| IpcError {
         code: "LOCK_POISONED".to_string(),
         message: "Database lock poisoned".to_string(),
     })?;
     let finding = db.find_finding_by_id(&finding_id)?;
     Ok(apply_config_patch_for_finding(&finding)?)
+}
+
+#[tauri::command]
+fn get_license_status() -> license::LicenseStatus {
+    license::get_current_license_status()
+}
+
+#[tauri::command]
+fn activate_license(license_key: String) -> Result<license::LicenseStatus, IpcError> {
+    license::activate_current_license(&license_key).map_err(|e| IpcError {
+        code: "LICENSE_ERROR".to_string(),
+        message: e.to_string(),
+    })
+}
+
+#[tauri::command]
+fn get_org_policy() -> Result<OrgPolicyStatus, IpcError> {
+    let path = default_org_policy_path()?;
+    let raw_yaml = if path.is_file() {
+        std::fs::read_to_string(&path).ok()
+    } else {
+        None
+    };
+    let policy = load_org_policy_from_path(&path)?;
+    Ok(OrgPolicyStatus {
+        policy_loaded: policy.is_some(),
+        policy_path: path.to_string_lossy().into_owned(),
+        policy,
+        raw_yaml,
+    })
+}
+
+#[tauri::command]
+fn save_org_policy(yaml_content: String) -> Result<OrgPolicyStatus, IpcError> {
+    require_enterprise_feature("org_policy")?;
+    let path = default_org_policy_path()?;
+    let policy = save_org_policy_yaml(&path, &yaml_content)?;
+    Ok(OrgPolicyStatus {
+        policy_loaded: true,
+        policy_path: path.to_string_lossy().into_owned(),
+        policy: Some(policy),
+        raw_yaml: Some(yaml_content),
+    })
+}
+
+#[tauri::command]
+fn clear_org_policy() -> Result<OrgPolicyStatus, IpcError> {
+    let path = default_org_policy_path()?;
+    if path.is_file() {
+        std::fs::remove_file(&path).map_err(AppError::Io)?;
+    }
+    Ok(OrgPolicyStatus {
+        policy_loaded: false,
+        policy_path: path.to_string_lossy().into_owned(),
+        policy: None,
+        raw_yaml: None,
+    })
 }
 
 #[tauri::command]
@@ -714,6 +793,11 @@ pub fn run() {
             preview_config_patch,
             apply_config_patch,
             verify_finding_fix,
+            get_license_status,
+            activate_license,
+            get_org_policy,
+            save_org_policy,
+            clear_org_policy,
         ])
         .build(tauri::generate_context!());
 

@@ -2,6 +2,7 @@ use crate::collectors::{compute_asset_id, NormalizedAsset};
 use rayon::prelude::*;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -11,25 +12,42 @@ const MAX_READ_BYTES: usize = 32 * 1024 * 1024; // Cap per-entry read at 32 MB
 const MAX_GGUF_STR_LEN: usize = 1024 * 1024; // Cap metadata string at 1 MB
 const MAX_GGUF_KV_COUNT: u64 = 4096;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ModelFormat {
     Pickle,
     PyTorchZip,
     Gguf,
     Safetensors,
+    #[default]
     Unknown,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ModelScanResult {
     pub path: String,
     pub file_name: String,
     pub format: ModelFormat,
     pub file_size_bytes: u64,
+    #[serde(default)]
+    pub sha256: Option<String>,
     pub dangerous_opcodes: Vec<String>,
     pub chat_template_ssti_matches: Vec<String>,
     pub chat_template_excerpt: Option<String>,
     pub is_malicious_or_suspicious: bool,
+}
+
+fn compute_streaming_sha256(path: &Path) -> std::io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
 }
 
 const DANGEROUS_PICKLE_SEQUENCES: &[&[u8]] = &[
@@ -97,6 +115,12 @@ fn is_model_extension(path: &Path) -> bool {
 
 /// Inspect a single model artifact using pure-Rust byte/header parsing (zero execution).
 pub fn inspect_model_file(path: &Path) -> std::io::Result<ModelScanResult> {
+    let mut res = inspect_model_file_inner(path)?;
+    res.sha256 = compute_streaming_sha256(path).ok();
+    Ok(res)
+}
+
+fn inspect_model_file_inner(path: &Path) -> std::io::Result<ModelScanResult> {
     let meta = std::fs::metadata(path)?;
     let file_size_bytes = meta.len();
     let file_name = path
@@ -134,6 +158,7 @@ pub fn inspect_model_file(path: &Path) -> std::io::Result<ModelScanResult> {
             file_name,
             format: ModelFormat::Pickle,
             file_size_bytes,
+            sha256: None,
             dangerous_opcodes: dangerous,
             chat_template_ssti_matches: Vec::new(),
             chat_template_excerpt: None,
@@ -157,6 +182,7 @@ pub fn inspect_model_file(path: &Path) -> std::io::Result<ModelScanResult> {
         file_name,
         format,
         file_size_bytes,
+        sha256: None,
         dangerous_opcodes: Vec::new(),
         chat_template_ssti_matches: Vec::new(),
         chat_template_excerpt: None,
@@ -192,6 +218,7 @@ fn inspect_pytorch_zip(path: &Path, file_name: &str, file_size_bytes: u64) -> Mo
         file_name: file_name.to_string(),
         format: ModelFormat::PyTorchZip,
         file_size_bytes,
+        sha256: None,
         dangerous_opcodes: dangerous_all,
         chat_template_ssti_matches: Vec::new(),
         chat_template_excerpt: None,
@@ -254,6 +281,7 @@ fn inspect_gguf_reader<R: Read>(
         file_name: file_name.to_string(),
         format: ModelFormat::Gguf,
         file_size_bytes,
+        sha256: None,
         dangerous_opcodes: Vec::new(),
         chat_template_ssti_matches: ssti_matches,
         chat_template_excerpt,

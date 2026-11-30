@@ -16,6 +16,7 @@ import {
 import type {
   ConfigPatchPreview,
   FindingRecord,
+  LicenseStatus,
   ScanRecord,
   StructuredRemediation,
   SuppressionRecord,
@@ -39,6 +40,7 @@ interface Props {
   scanId: string | null;
   findings: FindingRecord[];
   suppressions: SuppressionRecord[];
+  licenseStatus: LicenseStatus | null;
   onRefreshSuppressions: (updatedScan?: ScanRecord | null) => void;
 }
 
@@ -69,8 +71,12 @@ export function FindingsExplorer({
   scanId,
   findings,
   suppressions,
+  licenseStatus,
   onRefreshSuppressions,
 }: Props) {
+  const canAutoPatch =
+    Boolean(licenseStatus?.is_enterprise && licenseStatus.valid) &&
+    (licenseStatus?.features.includes("*") || licenseStatus?.features.includes("auto_patch"));
   const [query, setQuery] = useState("");
   const [sevFilter, setSevFilter] = useState<string>("ALL");
   const [catFilter, setCatFilter] = useState<string>("ALL");
@@ -358,10 +364,20 @@ export function FindingsExplorer({
                   fingerprints: Array.from(checkedFingerprints),
                 })
               }
+              title={
+                canAutoPatch
+                  ? "Suppress all selected findings"
+                  : "Enterprise Feature — individual suppressions are free; bulk suppress requires Enterprise"
+              }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-medium text-white cursor-pointer"
             >
               <ShieldOff className="w-3.5 h-3.5" />
               Bulk Suppress Selected ({checkedFingerprints.size})
+              {!canAutoPatch && (
+                <span className="px-1.5 py-0.5 rounded bg-black/30 text-amber-200 text-[10px]">
+                  Enterprise Feature
+                </span>
+              )}
             </button>
           )}
         </div>
@@ -924,9 +940,19 @@ export function FindingsExplorer({
               <button
                 disabled={diffBusy || !diffPreview.has_changes}
                 onClick={() => void handleApplyDiffPatch()}
-                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
+                title={
+                  canAutoPatch
+                    ? "Create .bak backup and apply patch"
+                    : "Enterprise Feature — diff preview is unlocked; auto-apply requires Enterprise"
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
               >
                 {diffBusy ? "Applying..." : "Backup & Apply Fix"}
+                {!canAutoPatch && (
+                  <span className="px-1.5 py-0.5 rounded bg-black/30 text-amber-200 text-[10px]">
+                    Enterprise Feature
+                  </span>
+                )}
               </button>
             </div>
           </div>

@@ -2,6 +2,7 @@
   "name": "axolabs-ai-security-studio",
   "private": true,
   "version": "0.1.0",
+  "license": "AGPL-3.0-only",
   "description": "AxoLabs AI Security Studio — Local-First AI & Host Security Audit Platform",
   "type": "module",
   "scripts": {

@@ -6,3 +6,6 @@ target/
 *.log
 .DS_Store
 src-tauri/gen/schemas/
+*.key
+*.pem
+*ed25519_private*

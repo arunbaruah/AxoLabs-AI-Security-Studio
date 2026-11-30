@@ -9,6 +9,7 @@ import {
   Settings,
 } from "lucide-react";
 import {
+  invokeGetLicenseStatus,
   invokeGetScanDetails,
   invokeGetScanHistory,
   invokeHealthCheck,
@@ -22,6 +23,7 @@ import type {
   ExecutiveBrief,
   FindingRecord,
   HealthCheckResponse,
+  LicenseStatus,
   ScanProgressEvent,
   ScanRecord,
   SuppressionRecord,
@@ -71,6 +73,7 @@ export function App() {
   const [attackPaths, setAttackPaths] = useState<AttackPathRecord[]>([]);
   const [assetCount, setAssetCount] = useState(0);
   const [suppressions, setSuppressions] = useState<SuppressionRecord[]>([]);
+  const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgressEvent | null>(null);
   const [executiveBrief, setExecutiveBrief] = useState<ExecutiveBrief | null>(null);
@@ -117,6 +120,9 @@ export function App() {
           ).toFixed(1)}ms`
         );
       })
+      .catch(() => {});
+    void invokeGetLicenseStatus()
+      .then(setLicenseStatus)
       .catch(() => {});
     void refreshHistory();
 
@@ -194,7 +200,11 @@ export function App() {
               <h1 className="text-sm font-bold leading-tight tracking-tight text-slate-100">
                 AxoLabs AI Security Studio
               </h1>
-              <p className="text-[11px] text-slate-400 mt-0.5">By AxoLabs AI</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                {licenseStatus?.is_enterprise && licenseStatus.valid
+                  ? `Enterprise (${licenseStatus.org_name ?? "Licensed"})`
+                  : "Community Edition (AGPLv3)"}
+              </p>
             </div>
           </div>
 
@@ -280,6 +290,7 @@ export function App() {
                 scanning={scanning}
                 progress={progress}
                 executiveBrief={executiveBrief}
+                licenseStatus={licenseStatus}
                 onRunAudit={() => void handleRunAudit()}
                 onGenerateBrief={() => void handleGenerateBrief()}
               />
@@ -292,6 +303,7 @@ export function App() {
                 scanId={activeScan?.scan_id ?? null}
                 findings={findings}
                 suppressions={suppressions}
+                licenseStatus={licenseStatus}
                 onRefreshSuppressions={(updatedScan) => {
                   void invokeListSuppressions().then(setSuppressions);
                   if (updatedScan) {
@@ -305,7 +317,12 @@ export function App() {
             )}
             {tab === "drift" && <DriftView scans={scans} />}
             {tab === "preflight" && <PreflightChecker />}
-            {tab === "settings" && <SettingsView />}
+            {tab === "settings" && (
+              <SettingsView
+                licenseStatus={licenseStatus}
+                onLicenseUpdated={setLicenseStatus}
+              />
+            )}
           </Suspense>
         </main>
       </div>

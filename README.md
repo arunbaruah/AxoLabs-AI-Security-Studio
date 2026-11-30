@@ -18,6 +18,13 @@ Local-First Host & AI Security Audit Platform (Rust + Tauri v2 + React/TypeScrip
 # Launch desktop app in dev mode (Windows PowerShell)
 npm.cmd run tauri dev
 
+# Run headless Enterprise CLI
+cargo run -p axolabs-cli --bin axolabs-audit -- license status
+cargo run -p axolabs-cli --bin axolabs-audit -- scan --format aibom --sanitize --out report.aibom.cdx.json
+
+# Generate dev Ed25519 keypair & signed Enterprise test license (private keys are gitignored)
+cargo run -p license --bin axolabs-keygen -- generate-keypair --out-dir .keys
+
 # Run Rust checks, strict Clippy lints, and full unit/integration tests
 cargo clippy --workspace -- -D warnings
 cargo test --workspace
@@ -27,3 +34,10 @@ npx tsc --noEmit
 npm.cmd run build
 node --test tests/frontend_metrics.test.ts
 ```
+
+## Licensing
+
+AxoLabs AI Security Studio is dual-licensed:
+- **Community Edition:** `AGPL-3.0-only` ([LICENSE](LICENSE)) — all core host, software, CVE/KEV, OWASP ASI/MCP matrices, browser deep-links, file quarantine, single suppressions, local `llama-server`, and HTML/JSON exports remain unlocked.
+- **Commercial Enterprise Edition:** Proprietary commercial license from AxoLabs AI (`https://axolabs.in`, [COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md)) — unlocks `axolabs-audit` CLI, CycloneDX 1.6 AI-BOM, SARIF & PDF reporting, custom `org_policy.yaml` profiles, BYOK cloud LLMs, and bulk/auto-patching via offline Ed25519 verification (`AXOLABS_LICENSE_PUBKEY` build override supported).
+

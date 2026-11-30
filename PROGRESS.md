@@ -9,6 +9,7 @@
 - [x] Phase 5: Production React UI, Pre-Flight Checker & Export Engine
 - [x] Phase 6: Frontier AI & Remote MCP Coverage
 - [x] Phase 7: Guided Remediation Pack, Quarantine & Severity Filtering
+- [x] Phase 8: Open-Core Dual Licensing, Offline Ed25519 Gate, CLI, AI-BOM & Org Policies
 
 ## Phase Logs
 
@@ -78,3 +79,19 @@
   - `cargo test --workspace`: 51/51 Rust tests passed (including `extension_id` injection validation, quarantine + restore round-trip, diff preview + `.bak` backup creation, and severity-filtered report generation)
   - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors)
   - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed
+
+### Phase 8: Open-Core Dual Licensing, Offline Ed25519 Gate, CLI, AI-BOM & Org Policies — `[x] COMPLETED`
+- **Timestamp:** 2026-11-30T14:38:30+05:30
+- **Files Created/Modified:**
+  - `LICENSE`, `COMMERCIAL_LICENSE.md`, `.gitignore`, `Cargo.toml`, `package.json`, `README.md` (AGPL-3.0-only dual-licensing documentation & private key exclusions)
+  - `crates/license/Cargo.toml`, `crates/license/src/lib.rs`, `crates/license/src/bin/axolabs-keygen.rs` (100% offline Ed25519 `AXO1.<payload>.<sig>` verifier, `DEV_PLACEHOLDER_PUBKEY_B64` / `AXOLABS_LICENSE_PUBKEY` build env var support, `~/.axolabs/license.key` storage, standalone developer keygen/signer binary)
+  - `crates/aegis-core/src/collectors/model_scanner.rs`, `crates/aegis-core/src/reporting/sbom.rs`, `crates/aegis-core/src/reporting/mod.rs` (streaming SHA-256 model hashing and CycloneDX 1.6 AI-BOM generator `axolabs_security_audit_<id>.aibom.cdx.json`)
+  - `crates/aegis-core/src/engine/org_policy.rs`, `crates/aegis-core/src/engine/mod.rs` (`~/.axolabs/org_policy.yaml` schema, approved extension allowlists, banned AI providers/MCP domains, disk encryption enforcement, `ORG-POL-001` / `ORG-POL-002` evaluation)
+  - `crates/axolabs-cli/Cargo.toml`, `crates/axolabs-cli/src/main.rs` (headless `axolabs-audit` CLI with `scan`, `--format json|sarif|html|aibom`, `--fail-on`, `--policy`, `--sanitize`, and `license status|activate`)
+  - `src-tauri/src/lib.rs`, `src/types/audit.ts`, `src/hooks/useTauri.ts`, `src/App.tsx`, `src/components/dashboard/ExecutiveDashboard.tsx`, `src/components/findings/FindingsExplorer.tsx`, `src/components/settings/SettingsView.tsx` (Enterprise feature IPC gates, non-intrusive `"Enterprise Feature"` UI badges, CycloneDX 1.6 AI-BOM export, License & Edition card, Custom Organization Policy Profile editor)
+- **Verification:**
+  - `cargo clippy --workspace -- -D warnings`: passed (0 warnings)
+  - `cargo test --workspace`: 56/56 Rust tests passed (`aegis-core` 53, `license` 2, `axolabs-cli` 1)
+  - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors)
+  - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed
+  - `axolabs-keygen --help` and `axolabs-audit license status`: verified working

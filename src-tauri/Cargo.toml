@@ -3,6 +3,7 @@ name = "ai-security-auditor"
 version = "0.1.0"
 description = "AxoLabs AI Security Studio — Local-First AI Security Audit Platform"
 authors = ["AxoLabs AI"]
+license = "AGPL-3.0-only"
 edition = "2021"
 rust-version = "1.90"
 
@@ -16,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 aegis-core = { path = "../crates/aegis-core" }
 chrono = { version = "0.4", features = ["serde"] }
+license = { path = "../crates/license" }
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "=2.2.0"

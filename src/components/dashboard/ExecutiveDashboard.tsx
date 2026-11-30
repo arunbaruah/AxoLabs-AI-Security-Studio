@@ -12,6 +12,7 @@ import type {
   AttackPathRecord,
   ExecutiveBrief,
   FindingRecord,
+  LicenseStatus,
   MinReportSeverity,
   ReportFormat,
   ScanProgressEvent,
@@ -33,6 +34,7 @@ interface Props {
   scanning: boolean;
   progress: ScanProgressEvent | null;
   executiveBrief: ExecutiveBrief | null;
+  licenseStatus: LicenseStatus | null;
   onRunAudit: () => void;
   onGenerateBrief: () => void;
 }
@@ -45,9 +47,13 @@ export function ExecutiveDashboard({
   scanning,
   progress,
   executiveBrief,
+  licenseStatus,
   onRunAudit,
   onGenerateBrief,
 }: Props) {
+  const isEnterprise = Boolean(licenseStatus?.is_enterprise && licenseStatus.valid);
+  const hasFeature = (feat: string) =>
+    isEnterprise && (licenseStatus?.features.includes("*") || licenseStatus?.features.includes(feat));
   const [sanitizeExport, setSanitizeExport] = useState(true);
   const [minSeverity, setMinSeverity] = useState<MinReportSeverity>("ALL");
   const [exportNote, setExportNote] = useState<string | null>(null);
@@ -330,9 +336,19 @@ export function ExecutiveDashboard({
           <button
             disabled={!scan}
             onClick={handlePrintPdf}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-100 cursor-pointer"
+            title={
+              hasFeature("pdf_sarif")
+                ? "Export formatted Print/PDF report"
+                : "Enterprise Feature — activate an AXO1 license in AI & Vault"
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-100 cursor-pointer"
           >
             Print / Save PDF
+            {!hasFeature("pdf_sarif") && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">
+                Enterprise Feature
+              </span>
+            )}
           </button>
           <button
             disabled={!scan}
@@ -344,9 +360,19 @@ export function ExecutiveDashboard({
           <button
             disabled={!scan}
             onClick={() => handleExport("sarif")}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-100 cursor-pointer"
+            title={
+              hasFeature("pdf_sarif")
+                ? "Export SARIF 2.1.0"
+                : "Enterprise Feature — activate an AXO1 license in AI & Vault"
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-100 cursor-pointer"
           >
             Export SARIF 2.1.0
+            {!hasFeature("pdf_sarif") && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">
+                Enterprise Feature
+              </span>
+            )}
           </button>
           <button
             disabled={!scan}
@@ -361,6 +387,23 @@ export function ExecutiveDashboard({
             className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-100 cursor-pointer"
           >
             Export CycloneDX SBOM
+          </button>
+          <button
+            disabled={!scan}
+            onClick={() => handleExport("aibom")}
+            title={
+              hasFeature("aibom")
+                ? "Export CycloneDX 1.6 AI-BOM with model SHA-256 & MCP/SDK lineage"
+                : "Enterprise Feature — activate an AXO1 license in AI & Vault"
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-700/80 hover:bg-violet-600 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+          >
+            Export AI-BOM (CycloneDX 1.6)
+            {!hasFeature("aibom") && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 text-[10px]">
+                Enterprise Feature
+              </span>
+            )}
           </button>
         </div>
         {exportNote && <p className="text-xs text-emerald-300 font-mono">{exportNote}</p>}

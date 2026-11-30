@@ -8,13 +8,14 @@ use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ReportFormat {
     Html,
     Sarif,
     Json,
     Cyclonedx,
+    Aibom,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,6 +115,10 @@ pub fn export_scan_report(
         ReportFormat::Cyclonedx => {
             let (bom, sha) = sbom::generate_cyclonedx_sbom(&scan, &assets)?;
             (bom, sha, "cdx.json")
+        }
+        ReportFormat::Aibom => {
+            let (bom, sha) = sbom::generate_cyclonedx_aibom(&scan, &assets, sanitize, ctx)?;
+            (bom, sha, "aibom.cdx.json")
         }
     };
 
@@ -311,5 +316,94 @@ mod tests {
             .expect("med+");
         assert!(med_plus.content.contains("Medium browser ext"));
         assert!(!med_plus.content.contains("Low hygiene notice"));
+    }
+
+    #[test]
+    fn test_cyclonedx_1_6_aibom_models_sdks_and_endpoints() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let model_file = dir.path().join("qwen_model.gguf");
+        std::fs::write(&model_file, b"GGUF\x03\x00\x00\x00mock-weights").expect("write model");
+        let model_res = crate::collectors::model_scanner::inspect_model_file(&model_file)
+            .expect("inspect model");
+        let expected_sha = model_res.sha256.clone().expect("sha256");
+
+        let mut db = DatabaseManager::open_in_memory().expect("db");
+        let scan_id = "01930000-0000-7000-8000-000000000099".to_string();
+        db.insert_scan(&ScanRecord {
+            scan_id: scan_id.clone(),
+            started_at: 1764480000,
+            completed_at: Some(1764480005),
+            status: "COMPLETED".to_string(),
+            host_os: "windows".to_string(),
+            os_version: "11 (26200)".to_string(),
+            kernel_version: "26200".to_string(),
+            overall_score: Some(92),
+            critical_count: 0,
+            high_count: 0,
+            medium_count: 1,
+            low_count: 0,
+            report_sha256: None,
+        })
+        .expect("insert scan");
+
+        db.insert_assets(&[
+            AssetRecord {
+                asset_id: "m1".to_string(),
+                scan_id: scan_id.clone(),
+                asset_type: "MODEL_FILE".to_string(),
+                name: "qwen_model.gguf".to_string(),
+                version: None,
+                purl: None,
+                location: Some(model_file.to_string_lossy().into_owned()),
+                metadata_json: serde_json::to_string(&model_res).ok(),
+            },
+            AssetRecord {
+                asset_id: "sdk1".to_string(),
+                scan_id: scan_id.clone(),
+                asset_type: "AI_AGENT".to_string(),
+                name: "openai".to_string(),
+                version: Some("1.58.0".to_string()),
+                purl: Some("pkg:pypi/openai@1.58.0".to_string()),
+                location: Some("C:\\Users\\alice_sec\\proj\\requirements.txt".to_string()),
+                metadata_json: None,
+            },
+            AssetRecord {
+                asset_id: "mcp1".to_string(),
+                scan_id: scan_id.clone(),
+                asset_type: "MCP_SERVER".to_string(),
+                name: "remote-mcp".to_string(),
+                version: None,
+                purl: None,
+                location: Some("C:\\Users\\alice_sec\\.cursor\\mcp.json".to_string()),
+                metadata_json: Some(r#"{"url":"https://api.githubcopilot.com/mcp"}"#.to_string()),
+            },
+        ])
+        .expect("insert assets");
+
+        let ctx = RedactionContext {
+            username: "alice_sec".to_string(),
+            hostname: "ws-99".to_string(),
+            home_dir: "C:\\Users\\alice_sec".to_string(),
+            extra_secrets: vec![],
+        };
+
+        let exported =
+            export_scan_report(&db, &scan_id, ReportFormat::Aibom, true, None, &ctx).expect("aibom");
+        assert!(exported.suggested_filename.ends_with(".aibom.cdx.json"));
+        assert!(!exported.content.contains("alice_sec"));
+
+        let val: serde_json::Value = serde_json::from_str(&exported.content).expect("json");
+        assert_eq!(val["bomFormat"], "CycloneDX");
+        assert_eq!(val["specVersion"], "1.6");
+        let comps = val["components"].as_array().expect("components");
+        assert_eq!(comps.len(), 3);
+        let model_comp = comps
+            .iter()
+            .find(|c| c["type"] == "machine-learning-model")
+            .expect("model");
+        assert_eq!(model_comp["hashes"][0]["alg"], "SHA-256");
+        assert_eq!(model_comp["hashes"][0]["content"], expected_sha);
+        let sdk_comp = comps.iter().find(|c| c["name"] == "openai").expect("sdk");
+        assert_eq!(sdk_comp["purl"], "pkg:pypi/openai@1.58.0");
     }
 }
