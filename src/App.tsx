@@ -1,80 +1,256 @@
-import { useEffect, useState } from "react";
-import { Shield, Database, Lock, CheckCircle2, AlertTriangle } from "lucide-react";
-import { invokeHealthCheck } from "./hooks/useTauri";
-import type { HealthCheckResponse } from "./types/audit";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Shield,
+  LayoutDashboard,
+  GitBranch,
+  ListChecks,
+  GitCompare,
+  UploadCloud,
+  Settings,
+} from "lucide-react";
+import {
+  invokeGetScanDetails,
+  invokeGetScanHistory,
+  invokeHealthCheck,
+  invokeListSuppressions,
+  invokeStartFullAudit,
+  invokeSynthesizeExecutiveBrief,
+  listenScanProgress,
+} from "./hooks/useTauri";
+import type {
+  AttackPathRecord,
+  ExecutiveBrief,
+  FindingRecord,
+  HealthCheckResponse,
+  ScanProgressEvent,
+  ScanRecord,
+  SuppressionRecord,
+} from "./types/audit";
+import { ExecutiveDashboard } from "./components/dashboard/ExecutiveDashboard";
+import { AttackPathGraph } from "./components/attack-paths/AttackPathGraph";
+import { FindingsExplorer } from "./components/findings/FindingsExplorer";
+import { DriftView } from "./components/drift/DriftView";
+import { PreflightChecker } from "./components/preflight/PreflightChecker";
+import { SettingsView } from "./components/settings/SettingsView";
+
+type TabId =
+  | "dashboard"
+  | "attack-paths"
+  | "findings"
+  | "drift"
+  | "preflight"
+  | "settings";
 
 export function App() {
+  const [tab, setTab] = useState<TabId>("dashboard");
   const [health, setHealth] = useState<HealthCheckResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [scans, setScans] = useState<ScanRecord[]>([]);
+  const [activeScan, setActiveScan] = useState<ScanRecord | null>(null);
+  const [findings, setFindings] = useState<FindingRecord[]>([]);
+  const [attackPaths, setAttackPaths] = useState<AttackPathRecord[]>([]);
+  const [assetCount, setAssetCount] = useState(0);
+  const [suppressions, setSuppressions] = useState<SuppressionRecord[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [progress, setProgress] = useState<ScanProgressEvent | null>(null);
+  const [executiveBrief, setExecutiveBrief] = useState<ExecutiveBrief | null>(null);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+
+  const loadScanDetails = useCallback(async (scanId: string) => {
+    const details = await invokeGetScanDetails(scanId);
+    setActiveScan(details.scan);
+    setFindings(details.findings);
+    setAttackPaths(details.attack_paths);
+    setAssetCount(details.assets.length);
+  }, []);
+
+  const refreshHistory = useCallback(async () => {
+    try {
+      const [history, sups] = await Promise.all([
+        invokeGetScanHistory(),
+        invokeListSuppressions(),
+      ]);
+      setScans(history);
+      setSuppressions(sups);
+      if (history.length > 0 && !activeScan) {
+        await loadScanDetails(history[0].scan_id);
+      }
+    } catch {
+      // Browser preview mode without Tauri runtime
+    }
+  }, [activeScan, loadScanDetails]);
 
   useEffect(() => {
     invokeHealthCheck()
       .then(setHealth)
-      .catch((err) => {
-        setError(typeof err === "string" ? err : JSON.stringify(err));
-      });
-  }, []);
+      .catch(() => {});
+    void refreshHistory();
+
+    let unlisten: (() => void) | undefined;
+    listenScanProgress((evt) => setProgress(evt))
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [refreshHistory]);
+
+  const handleRunAudit = async () => {
+    setScanning(true);
+    setBannerError(null);
+    setExecutiveBrief(null);
+    try {
+      const res = await invokeStartFullAudit();
+      setActiveScan(res.scan);
+      setFindings(res.findings);
+      setAttackPaths(res.attack_paths);
+      setAssetCount(res.asset_count);
+      const history = await invokeGetScanHistory();
+      setScans(history);
+    } catch (err) {
+      setBannerError(String(err));
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleGenerateBrief = async () => {
+    if (!activeScan) return;
+    try {
+      const brief = await invokeSynthesizeExecutiveBrief(
+        activeScan.scan_id,
+        "localsidecar",
+        ""
+      );
+      setExecutiveBrief(brief);
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  };
+
+  const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
+    { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard className="w-4 h-4" /> },
+    {
+      id: "attack-paths",
+      label: `Attack Paths (${attackPaths.length})`,
+      icon: <GitBranch className="w-4 h-4" />,
+    },
+    {
+      id: "findings",
+      label: `Findings (${findings.length})`,
+      icon: <ListChecks className="w-4 h-4" />,
+    },
+    { id: "drift", label: "Drift View", icon: <GitCompare className="w-4 h-4" /> },
+    { id: "preflight", label: "Pre-Flight Check", icon: <UploadCloud className="w-4 h-4" /> },
+    { id: "settings", label: "AI & Vault", icon: <Settings className="w-4 h-4" /> },
+  ];
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-6">
-      <header className="max-w-6xl mx-auto flex items-center justify-between border-b border-slate-800 pb-4 mb-6">
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30">
-            <Shield className="w-6 h-6 text-emerald-400" />
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex">
+      {/* Sidebar */}
+      <aside className="w-60 border-r border-slate-800 bg-slate-950/90 p-4 flex flex-col justify-between shrink-0">
+        <div className="space-y-6">
+          <div className="flex items-center gap-2.5 px-1">
+            <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30">
+              <Shield className="w-5 h-5 text-emerald-400" />
+            </div>
+            <div>
+              <h1 className="text-sm font-bold tracking-tight">AegisAI</h1>
+              <p className="text-[11px] text-slate-400">Local-First Auditor</p>
+            </div>
+          </div>
+
+          <nav className="space-y-1">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  tab === item.id
+                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
+                }`}
+              >
+                {item.icon}
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 space-y-1 text-[11px] text-slate-400">
+          <div className="font-medium text-slate-300">
+            {health ? `v${health.app_version} • ${health.host_os}` : "Desktop IPC Ready"}
           </div>
           <div>
-            <h1 className="text-xl font-semibold tracking-tight">AegisAI Security Auditor</h1>
-            <p className="text-xs text-slate-400">
-              Local-First AI & Agentic Security Platform
-            </p>
+            {health
+              ? `WAL: ${health.db_status.audit_wal_mode} • CVEs: ${health.db_status.cve_record_count}`
+              : "Unprivileged WebView"}
           </div>
         </div>
-        <span className="px-2.5 py-1 text-xs font-medium rounded-full bg-slate-900 border border-slate-700 text-slate-300">
-          {health ? `v${health.app_version} • ${health.host_os}` : "Connecting IPC..."}
-        </span>
-      </header>
+      </aside>
 
-      <main className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-4">
-        <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-          <div className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2">
-            {health ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-            ) : (
-              <AlertTriangle className="w-4 h-4 text-amber-400" />
-            )}
-            Tauri IPC Boundary
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="border-b border-slate-800 px-6 py-3 flex items-center justify-between gap-4 bg-slate-950/80">
+          <div className="text-sm font-semibold text-slate-200">
+            {navItems.find((n) => n.id === tab)?.label}
           </div>
-          <p className="text-xs text-slate-400">
-            {health
-              ? `IPC healthy (unprivileged=${String(!health.privileged)})`
-              : error
-                ? `Browser preview mode (${error})`
-                : "Checking backend health..."}
-          </p>
-        </section>
+          {scans.length > 0 && (
+            <select
+              value={activeScan?.scan_id ?? ""}
+              onChange={(e) => void loadScanDetails(e.target.value)}
+              className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200"
+            >
+              {scans.map((s) => (
+                <option key={s.scan_id} value={s.scan_id}>
+                  Scan {new Date(s.started_at * 1000).toLocaleString()} (Score:{" "}
+                  {s.overall_score ?? "—"})
+                </option>
+              ))}
+            </select>
+          )}
+        </header>
 
-        <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-          <div className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2">
-            <Database className="w-4 h-4 text-sky-400" />
-            SQLite WAL Persistence
-          </div>
-          <p className="text-xs text-slate-400">
-            {health
-              ? `audit=${health.db_status.audit_wal_mode}, intel=${health.db_status.threat_wal_mode}, CVEs=${health.db_status.cve_record_count}`
-              : "Awaiting Tauri runtime"}
-          </p>
-        </section>
+        <main className="flex-1 p-6 overflow-y-auto">
+          {bannerError && (
+            <div className="mb-4 rounded-lg border border-rose-500/40 bg-rose-950/30 px-4 py-2 text-xs text-rose-200">
+              {bannerError}
+            </div>
+          )}
 
-        <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-          <div className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2">
-            <Lock className="w-4 h-4 text-violet-400" />
-            Stronghold BYOK Vault
-          </div>
-          <p className="text-xs text-slate-400">
-            Argon2 encrypted local vault ready for optional Gemini, OpenAI, and Anthropic keys.
-          </p>
-        </section>
-      </main>
+          {tab === "dashboard" && (
+            <ExecutiveDashboard
+              scan={activeScan}
+              findings={findings}
+              attackPaths={attackPaths}
+              assetCount={assetCount}
+              scanning={scanning}
+              progress={progress}
+              executiveBrief={executiveBrief}
+              onRunAudit={() => void handleRunAudit()}
+              onGenerateBrief={() => void handleGenerateBrief()}
+            />
+          )}
+          {tab === "attack-paths" && (
+            <AttackPathGraph attackPaths={attackPaths} findings={findings} />
+          )}
+          {tab === "findings" && (
+            <FindingsExplorer
+              scanId={activeScan?.scan_id ?? null}
+              findings={findings}
+              suppressions={suppressions}
+              onRefreshSuppressions={() => {
+                void invokeListSuppressions().then(setSuppressions);
+              }}
+            />
+          )}
+          {tab === "drift" && <DriftView scans={scans} />}
+          {tab === "preflight" && <PreflightChecker />}
+          {tab === "settings" && <SettingsView />}
+        </main>
+      </div>
     </div>
   );
 }

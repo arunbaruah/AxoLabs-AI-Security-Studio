@@ -12,6 +12,8 @@ import type {
   LlmProviderMode,
   Phase1Telemetry,
   PreflightCheckResult,
+  ReportFormat,
+  ExportedReport,
   ScanDetailsResponse,
   ScanProgressEvent,
   ScanRecord,
@@ -128,6 +130,18 @@ export async function invokeSynthesizeExecutiveBrief(
 
 export async function invokeRedactPreview(input: string): Promise<string> {
   return invoke<string>("redact_preview", { input });
+}
+
+export async function invokeExportReport(
+  scanId: string,
+  format: ReportFormat,
+  sanitize: boolean
+): Promise<ExportedReport> {
+  return invoke<ExportedReport>("export_report", {
+    scanId,
+    format,
+    sanitize,
+  });
 }
 
 export async function invokeListScanAssets(scanId: string): Promise<AssetRecord[]> {

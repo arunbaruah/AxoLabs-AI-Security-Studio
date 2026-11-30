@@ -272,3 +272,13 @@ export interface ExecutiveBrief {
   provider_used: string;
   redacted_payload_verified: boolean;
 }
+
+export type ReportFormat = "html" | "sarif" | "json" | "cyclonedx";
+
+export interface ExportedReport {
+  format: ReportFormat;
+  content: string;
+  sha256: string;
+  sanitized: boolean;
+  suggested_filename: string;
+}

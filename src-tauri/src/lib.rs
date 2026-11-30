@@ -1,4 +1,4 @@
-pub use aegis_core::{ai, collectors, db, engine, error};
+pub use aegis_core::{ai, collectors, db, engine, error, reporting};
 
 use aegis_core::ai::llm_client::{
     explain_findings_local, synthesize_executive_brief_byok, ExecutiveBrief, LlmProviderMode,
@@ -15,6 +15,7 @@ use aegis_core::engine::drift_engine::{compute_scan_diff, DriftDiff};
 use aegis_core::engine::rule_evaluator::{check_preflight_content, PreflightCheckResult};
 use aegis_core::engine::{evaluate_and_persist_scan, run_full_audit_pipeline, FullAuditResult};
 use aegis_core::error::AppError;
+use aegis_core::reporting::{export_scan_report, ExportedReport, ReportFormat};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -408,6 +409,21 @@ fn redact_preview(input: String) -> Result<String, IpcError> {
     Ok(redacted)
 }
 
+#[tauri::command]
+fn export_report(
+    state: State<'_, AppState>,
+    scan_id: String,
+    format: ReportFormat,
+    sanitize: bool,
+) -> Result<ExportedReport, IpcError> {
+    let db = state.db.lock().map_err(|_| IpcError {
+        code: "LOCK_POISONED".to_string(),
+        message: "Database lock poisoned".to_string(),
+    })?;
+    let ctx = current_redaction_context();
+    Ok(export_scan_report(&db, &scan_id, format, sanitize, &ctx)?)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -456,6 +472,7 @@ pub fn run() {
             explain_scan_findings,
             synthesize_executive_brief,
             redact_preview,
+            export_report,
         ])
         .build(tauri::generate_context!());
 
