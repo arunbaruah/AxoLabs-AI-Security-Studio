@@ -429,8 +429,14 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            // Only initialize the auto-updater when `plugins.updater` (pubkey + endpoints)
+            // is configured in tauri.conf.json; air-gapped / dev runs skip it cleanly.
+            if app.config().plugins.0.contains_key("updater") {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+
             let data_dir = app
                 .path()
                 .app_data_dir()
