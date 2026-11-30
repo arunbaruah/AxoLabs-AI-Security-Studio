@@ -127,6 +127,7 @@ where
     let roots_sw = extra_roots.clone();
     let roots_mcp = extra_roots.clone();
     let roots_shadow = extra_roots.clone();
+    let roots_agents = extra_roots.clone();
     let roots_models = extra_roots.clone();
     let roots_secrets = extra_roots;
 
@@ -139,6 +140,8 @@ where
         tokio::task::spawn_blocking(move || ai_collector::discover_mcp_configs(&roots_mcp));
     let shadow_task =
         tokio::task::spawn_blocking(move || ai_collector::discover_shadow_ai_packages(&roots_shadow));
+    let agents_task =
+        tokio::task::spawn_blocking(move || ai_collector::discover_agent_configs(&roots_agents));
     let models_task = tokio::task::spawn_blocking(move || {
         model_scanner::scan_default_model_directories(&roots_models)
     });
@@ -146,15 +149,17 @@ where
         secrets_scanner::scan_default_secret_locations(&roots_secrets)
     });
 
-    let (os_res, net_res, sw_res, mcp_res, shadow_res, models_res, secrets_res) = tokio::join!(
-        os_task,
-        net_task,
-        sw_task,
-        mcp_task,
-        shadow_task,
-        models_task,
-        secrets_task
-    );
+    let (os_res, net_res, sw_res, mcp_res, shadow_res, agents_res, models_res, secrets_res) =
+        tokio::join!(
+            os_task,
+            net_task,
+            sw_task,
+            mcp_task,
+            shadow_task,
+            agents_task,
+            models_task,
+            secrets_task
+        );
 
     let os = os_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))??;
     let sockets = net_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))??;
@@ -163,6 +168,8 @@ where
     let mcp_servers = mcp_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))?;
     let shadow_ai_packages =
         shadow_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))?;
+    let agent_configs =
+        agents_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))?;
     let models = models_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))?;
     let secrets = secrets_res.map_err(|e| crate::error::AppError::Validation(e.to_string()))?;
 
@@ -177,6 +184,7 @@ where
         mcp_servers,
         ai_endpoints,
         shadow_ai_packages,
+        agent_configs,
     };
 
     let mut assets = Vec::new();

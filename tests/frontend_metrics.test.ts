@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildOwaspAsiMatrix,
+  buildOwaspMcpMatrix,
   buildAttackPathFlow,
   severityBadgeClass,
 } from "../src/utils/auditMetrics.ts";
@@ -77,4 +78,48 @@ test("severityBadgeClass returns distinct Tailwind classes per severity", () => 
   assert.match(severityBadgeClass("CRITICAL"), /rose/);
   assert.match(severityBadgeClass("HIGH"), /orange/);
   assert.match(severityBadgeClass("PASS"), /emerald/);
+});
+
+test("buildOwaspMcpMatrix maps remote MCP and Frontier secret findings to MCP01-MCP10", () => {
+  const findings = [
+    {
+      finding_id: "m1",
+      scan_id: "s1",
+      asset_id: null,
+      fingerprint: "fpm1",
+      rule_id: "AI-MCP-004",
+      category: "AI_AGENT",
+      title: "Unencrypted HTTP MCP",
+      severity: "HIGH",
+      cvss_score: 7.5,
+      epss_score: 0.2,
+      is_kev: false,
+      evidence_json: "{}",
+      compliance_tags: ["OWASP-MCP07", "OWASP-ASI07"],
+      remediation_cmd: null,
+      ai_explanation: null,
+    },
+    {
+      finding_id: "m2",
+      scan_id: "s1",
+      asset_id: null,
+      fingerprint: "fpm2",
+      rule_id: "AI-MCP-007",
+      category: "SECRETS",
+      title: "Frontier SDK Key",
+      severity: "CRITICAL",
+      cvss_score: 9.2,
+      epss_score: 0.4,
+      is_kev: false,
+      evidence_json: "{}",
+      compliance_tags: ["OWASP-MCP01", "OWASP-ASI03"],
+      remediation_cmd: null,
+      ai_explanation: null,
+    },
+  ];
+  const mcpMatrix = buildOwaspMcpMatrix(findings);
+  assert.equal(mcpMatrix.length, 10);
+  assert.equal(mcpMatrix.find((r) => r.id === "OWASP-MCP01")?.maxSeverity, "CRITICAL");
+  assert.equal(mcpMatrix.find((r) => r.id === "OWASP-MCP07")?.maxSeverity, "HIGH");
+  assert.equal(mcpMatrix.find((r) => r.id === "OWASP-MCP09")?.maxSeverity, "PASS");
 });

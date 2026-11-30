@@ -136,6 +136,7 @@ mod tests {
                 mcp_servers: mcps,
                 ai_endpoints: vec![],
                 shadow_ai_packages: vec![],
+                agent_configs: vec![],
             },
             models: vec![],
             secrets: vec![],
@@ -154,6 +155,7 @@ mod tests {
                 has_hitl_approval_gate: false,
                 capabilities: vec!["READ_PRIVATE_DATA".to_string()],
                 config_path: "mcp.json".to_string(),
+                ..Default::default()
             },
             McpServerConfig {
                 server_name: "web".to_string(),
@@ -166,6 +168,7 @@ mod tests {
                     "OUTBOUND_NETWORK_WRITE".to_string(),
                 ],
                 config_path: "mcp.json".to_string(),
+                ..Default::default()
             },
         ];
 

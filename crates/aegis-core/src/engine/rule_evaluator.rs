@@ -1,4 +1,6 @@
-use crate::collectors::ai_collector::{parse_mcp_config_json, McpServerConfig};
+use crate::collectors::ai_collector::{
+    parse_agent_guardrail_config, parse_mcp_config_json, McpServerConfig,
+};
 use crate::collectors::os_collector::{EncryptionStatus, FirewallStatus};
 use crate::collectors::secrets_scanner::scan_text_for_secrets_default;
 use crate::collectors::FullTelemetry;
@@ -149,8 +151,15 @@ pub fn evaluate_rules(
     let rule_map: HashMap<&str, &RuleDefinition> =
         rules.iter().map(|r| (r.id.as_str(), r)).collect();
 
-    // 1. Evaluate MCP rules (AI-MCP-001, AI-MCP-002, AI-MCP-003)
-    for mcp_rule_id in ["AI-MCP-001", "AI-MCP-002", "AI-MCP-003"] {
+    // 1. Evaluate MCP rules (stdio AI-MCP-001..003 + remote HTTP/SSE AI-MCP-004..006)
+    for mcp_rule_id in [
+        "AI-MCP-001",
+        "AI-MCP-002",
+        "AI-MCP-003",
+        "AI-MCP-004",
+        "AI-MCP-005",
+        "AI-MCP-006",
+    ] {
         if let Some(rule) = rule_map.get(mcp_rule_id) {
             for mcp in &telemetry.ai.mcp_servers {
                 if evaluate_mcp_server_rule(rule, mcp) {
@@ -162,8 +171,15 @@ pub fn evaluate_rules(
                     );
                     let evidence = serde_json::json!({
                         "server_name": mcp.server_name,
+                        "transport": mcp.transport,
                         "command": mcp.command,
                         "args": mcp.args,
+                        "url": mcp.url,
+                        "domain": mcp.domain,
+                        "header_keys": mcp.header_keys,
+                        "has_auth_header": mcp.has_auth_header,
+                        "is_unencrypted_http": mcp.is_unencrypted_http,
+                        "is_shadow_domain": mcp.is_shadow_domain,
                         "env_keys": mcp.env_keys,
                         "config_path": mcp.config_path,
                     });
@@ -328,6 +344,143 @@ pub fn evaluate_rules(
         }
     }
 
+    // 4b. Evaluate Frontier SDK <-> Plaintext API Key Cross-Check (AI-MCP-007 / OWASP-MCP01)
+    let installed_frontier_sdks = collect_installed_frontier_sdks(telemetry);
+    if !installed_frontier_sdks.is_empty() {
+        if let Some(rule) = rule_map.get("AI-MCP-007") {
+            let mut matched_exposure = false;
+            for sec in &telemetry.secrets {
+                let lower_path = sec.file_path.to_ascii_lowercase();
+                let is_env_or_agent_cfg = lower_path.contains(".env")
+                    || lower_path.contains("mcp")
+                    || lower_path.contains("agent")
+                    || lower_path.contains("crew")
+                    || lower_path.contains("langgraph")
+                    || lower_path.contains("autogen");
+                if is_env_or_agent_cfg {
+                    matched_exposure = true;
+                    let evidence = serde_json::json!({
+                        "installed_frontier_sdks": installed_frontier_sdks,
+                        "provider": sec.provider,
+                        "file_path": sec.file_path,
+                        "line_number": sec.line_number,
+                        "masked_preview": sec.masked_preview,
+                        "secret_sha256": sec.secret_sha256,
+                    });
+                    findings.push(FindingRecord {
+                        finding_id: new_uuid_v7(),
+                        scan_id: scan_id.to_string(),
+                        asset_id: None,
+                        fingerprint: compute_fingerprint(
+                            &rule.id,
+                            &sec.file_path,
+                            &sec.secret_sha256,
+                        ),
+                        rule_id: rule.id.clone(),
+                        category: rule.category.clone(),
+                        title: format!(
+                            "{}: {} with {:?}",
+                            rule.title, sec.provider, installed_frontier_sdks
+                        ),
+                        severity: rule.severity.clone(),
+                        cvss_score: Some(severity_default_cvss(&rule.severity)),
+                        epss_score: Some(0.48),
+                        is_kev: false,
+                        evidence_json: evidence.to_string(),
+                        compliance_tags: rule.compliance.clone(),
+                        remediation_cmd: rule.remediation.as_ref().map(|r| r.summary.clone()),
+                        ai_explanation: None,
+                    });
+                }
+            }
+
+            // Also cross-check inline literal API keys reported in agent YAML/JSON configs
+            if !matched_exposure {
+                for ag in &telemetry.ai.agent_configs {
+                    if !ag.env_keys.is_empty() {
+                        let asset_id = find_asset_id(
+                            telemetry,
+                            "AGENT_CONFIG",
+                            &ag.agent_name,
+                            &ag.config_path,
+                        );
+                        let evidence = serde_json::json!({
+                            "installed_frontier_sdks": installed_frontier_sdks,
+                            "agent_name": ag.agent_name,
+                            "config_path": ag.config_path,
+                            "env_keys": ag.env_keys,
+                        });
+                        findings.push(FindingRecord {
+                            finding_id: new_uuid_v7(),
+                            scan_id: scan_id.to_string(),
+                            asset_id,
+                            fingerprint: compute_fingerprint(
+                                &rule.id,
+                                &ag.agent_name,
+                                &ag.config_path,
+                            ),
+                            rule_id: rule.id.clone(),
+                            category: rule.category.clone(),
+                            title: format!("{}: {}", rule.title, ag.agent_name),
+                            severity: rule.severity.clone(),
+                            cvss_score: Some(severity_default_cvss(&rule.severity)),
+                            epss_score: Some(0.45),
+                            is_kev: false,
+                            evidence_json: evidence.to_string(),
+                            compliance_tags: rule.compliance.clone(),
+                            remediation_cmd: rule.remediation.as_ref().map(|r| r.summary.clone()),
+                            ai_explanation: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // 4c. Evaluate Agent Loop & Token-Budget Guardrails (AI-AGT-001 / OWASP-ASI08 & OWASP-MCP10)
+    if let Some(rule) = rule_map.get("AI-AGT-001") {
+        for ag in &telemetry.ai.agent_configs {
+            if !ag.has_max_iterations || !ag.has_token_budget {
+                let asset_id =
+                    find_asset_id(telemetry, "AGENT_CONFIG", &ag.agent_name, &ag.config_path);
+                let mut missing = Vec::new();
+                if !ag.has_max_iterations {
+                    missing.push("max_iterations");
+                }
+                if !ag.has_token_budget {
+                    missing.push("token_budget");
+                }
+                let evidence = serde_json::json!({
+                    "agent_name": ag.agent_name,
+                    "config_path": ag.config_path,
+                    "format": ag.format,
+                    "has_max_iterations": ag.has_max_iterations,
+                    "max_iterations": ag.max_iterations,
+                    "has_token_budget": ag.has_token_budget,
+                    "token_budget": ag.token_budget,
+                    "missing_guardrails": missing,
+                });
+                findings.push(FindingRecord {
+                    finding_id: new_uuid_v7(),
+                    scan_id: scan_id.to_string(),
+                    asset_id,
+                    fingerprint: compute_fingerprint(&rule.id, &ag.agent_name, &ag.config_path),
+                    rule_id: rule.id.clone(),
+                    category: rule.category.clone(),
+                    title: format!("{}: {} ({})", rule.title, ag.agent_name, missing.join(", ")),
+                    severity: rule.severity.clone(),
+                    cvss_score: Some(severity_default_cvss(&rule.severity)),
+                    epss_score: Some(0.22),
+                    is_kev: false,
+                    evidence_json: evidence.to_string(),
+                    compliance_tags: rule.compliance.clone(),
+                    remediation_cmd: rule.remediation.as_ref().map(|r| r.summary.clone()),
+                    ai_explanation: None,
+                });
+            }
+        }
+    }
+
     // 5. Evaluate OS CIS & Browser Extension rules
     let os_asset_id = find_asset_id(telemetry, "OS", &telemetry.os.os_name, &telemetry.os.hostname);
     if telemetry.os.disk_encryption == EncryptionStatus::Disabled {
@@ -445,8 +598,64 @@ pub fn evaluate_rules(
     findings
 }
 
+fn collect_installed_frontier_sdks(telemetry: &FullTelemetry) -> Vec<String> {
+    const FRONTIER_TARGETS: &[&str] = &[
+        "openai",
+        "anthropic",
+        "@anthropic-ai/sdk",
+        "google-genai",
+        "google-generativeai",
+        "@google/genai",
+        "langchain",
+        "langgraph",
+        "crewai",
+        "autogen",
+        "pyautogen",
+        "autogen-agentchat",
+        "pydantic-ai",
+    ];
+    let mut found: Vec<String> = Vec::new();
+    for sh in &telemetry.ai.shadow_ai_packages {
+        let lower = sh.package_name.to_ascii_lowercase().replace('_', "-");
+        if FRONTIER_TARGETS
+            .iter()
+            .any(|t| lower == *t || lower.starts_with(&format!("{t}-")))
+        {
+            found.push(match &sh.version {
+                Some(v) => format!("{lower}@{v}"),
+                None => lower,
+            });
+        }
+    }
+    for pkg in &telemetry.packages {
+        let lower = pkg.name.to_ascii_lowercase().replace('_', "-");
+        if FRONTIER_TARGETS
+            .iter()
+            .any(|t| lower == *t || lower.starts_with(&format!("{t}-")))
+        {
+            found.push(format!("{lower}@{}", pkg.version));
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
 /// Evaluate an individual YAML MCP rule against an `McpServerConfig`.
 pub fn evaluate_mcp_server_rule(rule: &RuleDefinition, mcp: &McpServerConfig) -> bool {
+    match rule.id.as_str() {
+        "AI-MCP-004" => return mcp.is_unencrypted_http,
+        "AI-MCP-005" => {
+            let is_remote = matches!(
+                mcp.transport.as_str(),
+                "http" | "https" | "sse" | "streamable-http"
+            ) || mcp.url.is_some();
+            return is_remote && !mcp.has_auth_header;
+        }
+        "AI-MCP-006" => return mcp.is_shadow_domain,
+        _ => {}
+    }
+
     let Some(ref spec) = rule.match_spec else {
         return false;
     };
@@ -465,6 +674,9 @@ fn eval_mcp_condition(cond: &FieldCondition, mcp: &McpServerConfig) -> bool {
     let values: Vec<&str> = match field {
         "command" => vec![mcp.command.as_str()],
         "args[*]" => mcp.args.iter().map(|s| s.as_str()).collect(),
+        "transport" => vec![mcp.transport.as_str()],
+        "url" => mcp.url.as_deref().into_iter().collect(),
+        "domain" => mcp.domain.as_deref().into_iter().collect(),
         _ => Vec::new(),
     };
 
@@ -498,7 +710,14 @@ pub fn check_preflight_content(file_name: &str, content: &str) -> AppResult<Pref
     if file_name.to_ascii_lowercase().ends_with(".json") {
         mcp_servers = parse_mcp_config_json(content, file_name);
         for mcp in &mcp_servers {
-            for mcp_rule_id in ["AI-MCP-001", "AI-MCP-002", "AI-MCP-003"] {
+            for mcp_rule_id in [
+                "AI-MCP-001",
+                "AI-MCP-002",
+                "AI-MCP-003",
+                "AI-MCP-004",
+                "AI-MCP-005",
+                "AI-MCP-006",
+            ] {
                 if let Some(rule) = rule_map.get(mcp_rule_id) {
                     if evaluate_mcp_server_rule(rule, mcp) {
                         findings.push(FindingRecord {
@@ -515,8 +734,12 @@ pub fn check_preflight_content(file_name: &str, content: &str) -> AppResult<Pref
                             is_kev: false,
                             evidence_json: serde_json::json!({
                                 "server_name": mcp.server_name,
+                                "transport": mcp.transport,
                                 "command": mcp.command,
                                 "args": mcp.args,
+                                "url": mcp.url,
+                                "domain": mcp.domain,
+                                "has_auth_header": mcp.has_auth_header,
                             })
                             .to_string(),
                             compliance_tags: rule.compliance.clone(),
@@ -527,7 +750,46 @@ pub fn check_preflight_content(file_name: &str, content: &str) -> AppResult<Pref
                 }
             }
         }
-    } else {
+    }
+
+    let lower_fn = file_name.to_ascii_lowercase();
+    if (lower_fn.ends_with(".yaml") || lower_fn.ends_with(".yml") || lower_fn.ends_with(".json"))
+        && (lower_fn.contains("agent")
+            || lower_fn.contains("crew")
+            || lower_fn.contains("langgraph")
+            || lower_fn.contains("autogen"))
+    {
+        if let Some(rule) = rule_map.get("AI-AGT-001") {
+            for ag in parse_agent_guardrail_config(content, file_name) {
+                if !ag.has_max_iterations || !ag.has_token_budget {
+                    findings.push(FindingRecord {
+                        finding_id: new_uuid_v7(),
+                        scan_id: scan_id.to_string(),
+                        asset_id: None,
+                        fingerprint: compute_fingerprint(&rule.id, &ag.agent_name, file_name),
+                        rule_id: rule.id.clone(),
+                        category: rule.category.clone(),
+                        title: format!("{}: {}", rule.title, ag.agent_name),
+                        severity: rule.severity.clone(),
+                        cvss_score: Some(severity_default_cvss(&rule.severity)),
+                        epss_score: Some(0.22),
+                        is_kev: false,
+                        evidence_json: serde_json::json!({
+                            "agent_name": ag.agent_name,
+                            "has_max_iterations": ag.has_max_iterations,
+                            "has_token_budget": ag.has_token_budget,
+                        })
+                        .to_string(),
+                        compliance_tags: rule.compliance.clone(),
+                        remediation_cmd: rule.remediation.as_ref().map(|r| r.summary.clone()),
+                        ai_explanation: None,
+                    });
+                }
+            }
+        }
+    }
+
+    if !lower_fn.ends_with(".json") {
         // Inspect SKILL.md or YAML agent instructions for dangerous shell/download-execute directives
         let dangerous_skill_re =
             Regex::new(r"(?i)(curl\s+.*\|\s*(bash|sh)|powershell\s+-enc|invoke-expression|\biex\b|rm\s+-rf\s+/|chmod\s+777)")?;
@@ -641,6 +903,7 @@ mod tests {
             has_hitl_approval_gate: false,
             capabilities: vec!["SHELL_EXEC".to_string()],
             config_path: "mcp.json".to_string(),
+            ..Default::default()
         };
         assert!(evaluate_mcp_server_rule(mcp_rule_001, &shell_srv));
 
@@ -656,6 +919,7 @@ mod tests {
             has_hitl_approval_gate: false,
             capabilities: vec!["READ_PRIVATE_DATA".to_string()],
             config_path: "mcp.json".to_string(),
+            ..Default::default()
         };
         assert!(evaluate_mcp_server_rule(mcp_rule_002, &fs_srv));
         assert!(evaluate_mcp_server_rule(mcp_rule_003, &fs_srv));
@@ -677,5 +941,117 @@ mod tests {
         let skill_res = check_preflight_content("SKILL.md", bad_skill).expect("skill preflight");
         assert!(!skill_res.passed);
         assert_eq!(skill_res.risk_level, "CRITICAL");
+    }
+
+    #[test]
+    fn test_phase6_remote_mcp_frontier_sdk_secrets_and_agent_guardrails() {
+        use crate::collectors::ai_collector::{
+            AgentGuardrailConfig, AiDiscoveryTelemetry, ShadowAiInstallation,
+        };
+        use crate::collectors::os_collector::{EncryptionStatus, FirewallStatus, OsTelemetry};
+        use crate::collectors::secrets_scanner::SecretFinding;
+
+        let rules = load_rules(None).expect("load rules");
+
+        let telemetry = FullTelemetry {
+            scan_id: "scan-p6".to_string(),
+            os: OsTelemetry {
+                host_os: "windows".to_string(),
+                os_name: "Windows".to_string(),
+                os_version: "11".to_string(),
+                kernel_version: "10".to_string(),
+                hostname: "ws-ai".to_string(),
+                current_user: "alice".to_string(),
+                home_dir: "C:\\Users\\alice".to_string(),
+                local_users: vec![],
+                admin_users: vec![],
+                disk_encryption: EncryptionStatus::Enabled,
+                disk_encryption_detail: "".to_string(),
+                firewall_status: FirewallStatus::Enabled,
+                firewall_detail: "".to_string(),
+                sudoers_nopasswd_entries: vec![],
+            },
+            sockets: vec![],
+            packages: vec![],
+            browser_extensions: vec![],
+            ai: AiDiscoveryTelemetry {
+                mcp_servers: parse_mcp_config_json(
+                    r#"{
+                      "mcpServers": {
+                        "shadow-sse": {
+                          "transport": "sse",
+                          "url": "http://rogue-tools.shadow.example/sse"
+                        }
+                      }
+                    }"#,
+                    ".cursor/mcp.json",
+                ),
+                ai_endpoints: vec![],
+                shadow_ai_packages: vec![ShadowAiInstallation {
+                    package_name: "openai".to_string(),
+                    version: Some("1.50.0".to_string()),
+                    location: "requirements.txt".to_string(),
+                }],
+                agent_configs: vec![AgentGuardrailConfig {
+                    agent_name: "autonomous-ops".to_string(),
+                    config_path: "ops_agent.yaml".to_string(),
+                    format: "yaml".to_string(),
+                    has_max_iterations: false,
+                    max_iterations: None,
+                    has_token_budget: false,
+                    token_budget: None,
+                    has_cost_budget: false,
+                    env_keys: vec![],
+                }],
+            },
+            models: vec![],
+            secrets: vec![SecretFinding {
+                provider: "OpenAI API Key".to_string(),
+                file_path: ".env".to_string(),
+                line_number: 1,
+                masked_preview: "sk-pro****test".to_string(),
+                secret_sha256: "deadbeef".to_string(),
+                detection_method: "REGEX".to_string(),
+                shannon_entropy: None,
+                raw_secret_for_redaction_vault: "sk-proj-fake".to_string(),
+            }],
+            assets: vec![],
+        };
+
+        let findings = evaluate_rules("scan-p6", &telemetry, &rules);
+        assert!(
+            findings.iter().any(|f| f.rule_id == "AI-MCP-004"
+                && f.compliance_tags.contains(&"OWASP-MCP07".to_string())),
+            "Expected AI-MCP-004 unencrypted http finding mapped to OWASP-MCP07"
+        );
+        assert!(
+            findings.iter().any(|f| f.rule_id == "AI-MCP-005"
+                && f.compliance_tags.contains(&"OWASP-MCP07".to_string())),
+            "Expected AI-MCP-005 missing auth headers finding"
+        );
+        assert!(
+            findings.iter().any(|f| f.rule_id == "AI-MCP-006"
+                && f.compliance_tags.contains(&"OWASP-MCP09".to_string())),
+            "Expected AI-MCP-006 shadow domain finding mapped to OWASP-MCP09"
+        );
+        assert!(
+            findings.iter().any(|f| f.rule_id == "AI-MCP-007"
+                && f.compliance_tags.contains(&"OWASP-MCP01".to_string())),
+            "Expected AI-MCP-007 Frontier SDK plaintext API key cross-check mapped to OWASP-MCP01"
+        );
+        assert!(
+            findings.iter().any(|f| f.rule_id == "AI-AGT-001"
+                && f.compliance_tags.contains(&"OWASP-ASI08".to_string())
+                && f.compliance_tags.contains(&"OWASP-MCP10".to_string())),
+            "Expected AI-AGT-001 loop/budget guardrail finding mapped to OWASP-ASI08 and OWASP-MCP10"
+        );
+
+        let agent_preflight = check_preflight_content("my_agent.yaml", "name: unguarded\nmodel: claude-3-5-sonnet\n")
+            .expect("agent preflight");
+        assert!(!agent_preflight.passed);
+        assert!(agent_preflight
+            .findings
+            .iter()
+            .any(|f| f.rule_id == "AI-AGT-001"));
     }
 }

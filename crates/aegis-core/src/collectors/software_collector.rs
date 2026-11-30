@@ -265,7 +265,13 @@ pub fn collect_dev_lockfile_packages(roots: &[PathBuf]) -> Vec<PackageAsset> {
                 .filter(|p| {
                     matches!(
                         p.file_name().and_then(|n| n.to_str()),
-                        Some("Cargo.lock" | "package-lock.json" | "requirements.txt")
+                        Some(
+                            "Cargo.lock"
+                                | "package-lock.json"
+                                | "package.json"
+                                | "requirements.txt"
+                                | "pyproject.toml"
+                        )
                     )
                 })
         })
@@ -285,7 +291,9 @@ pub fn parse_lockfile(path: &Path) -> Vec<PackageAsset> {
     match path.file_name().and_then(|n| n.to_str()) {
         Some("Cargo.lock") => parse_cargo_lock(&content, &loc),
         Some("package-lock.json") => parse_package_lock(&content, &loc),
+        Some("package.json") => parse_package_json(&content, &loc),
         Some("requirements.txt") => parse_requirements_txt(&content, &loc),
+        Some("pyproject.toml") => parse_pyproject_toml(&content, &loc),
         _ => Vec::new(),
     }
 }
@@ -359,16 +367,137 @@ pub fn parse_requirements_txt(content: &str, location: &str) -> Vec<PackageAsset
         if line.is_empty() || line.starts_with('-') {
             continue;
         }
-        if let Some((name, ver)) = line.split_once("==") {
+        let split_pair = line
+            .split_once("==")
+            .or_else(|| line.split_once(">="))
+            .or_else(|| line.split_once("~="));
+        if let Some((name, ver)) = split_pair {
             let clean_name = name.split('[').next().unwrap_or(name).trim();
-            let clean_ver = ver.split(';').next().unwrap_or(ver).trim();
-            pkgs.push(PackageAsset {
-                ecosystem: "pypi".to_string(),
-                purl: to_purl("pypi", clean_name, clean_ver),
-                name: clean_name.to_string(),
-                version: clean_ver.to_string(),
-                location: location.to_string(),
-            });
+            let clean_ver = ver
+                .split([';', ','])
+                .next()
+                .unwrap_or(ver)
+                .trim()
+                .trim_start_matches(['=', '>', '<', '~', '^']);
+            if !clean_ver.is_empty() {
+                pkgs.push(PackageAsset {
+                    ecosystem: "pypi".to_string(),
+                    purl: to_purl("pypi", clean_name, clean_ver),
+                    name: clean_name.to_string(),
+                    version: clean_ver.to_string(),
+                    location: location.to_string(),
+                });
+            }
+        }
+    }
+    pkgs
+}
+
+pub fn parse_package_json(content: &str, location: &str) -> Vec<PackageAsset> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(content) else {
+        return Vec::new();
+    };
+    let mut pkgs = Vec::new();
+    for section in ["dependencies", "devDependencies"] {
+        if let Some(obj) = val.get(section).and_then(|v| v.as_object()) {
+            for (name, ver_val) in obj {
+                let Some(raw_ver) = ver_val.as_str() else {
+                    continue;
+                };
+                let ver = raw_ver
+                    .trim()
+                    .trim_start_matches(['^', '~', '=', '>', '<'])
+                    .split(' ')
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                if ver.is_empty() || ver == "*" || ver.eq_ignore_ascii_case("latest") {
+                    continue;
+                }
+                pkgs.push(PackageAsset {
+                    ecosystem: "npm".to_string(),
+                    purl: to_purl("npm", name, ver),
+                    name: name.clone(),
+                    version: ver.to_string(),
+                    location: location.to_string(),
+                });
+            }
+        }
+    }
+    pkgs
+}
+
+pub fn parse_pyproject_toml(content: &str, location: &str) -> Vec<PackageAsset> {
+    let mut pkgs = Vec::new();
+    let mut in_project_deps = false;
+    let mut in_poetry_deps = false;
+
+    for raw in content.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_project_deps = false;
+            in_poetry_deps = line.eq_ignore_ascii_case("[tool.poetry.dependencies]");
+            continue;
+        }
+        if line.starts_with("dependencies") && line.contains('[') {
+            in_project_deps = true;
+            if let Some(after) = line.split_once('[').map(|(_, r)| r) {
+                for seg in after.trim_end_matches(']').split(',') {
+                    let spec = seg.trim().trim_matches('"').trim_matches('\'');
+                    if !spec.is_empty() {
+                        pkgs.extend(parse_requirements_txt(spec, location));
+                    }
+                }
+            }
+            if line.ends_with(']') {
+                in_project_deps = false;
+            }
+            continue;
+        }
+        if in_project_deps {
+            if line.starts_with(']') {
+                in_project_deps = false;
+                continue;
+            }
+            let spec = line
+                .trim_end_matches(']')
+                .trim_end_matches(',')
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'');
+            if !spec.is_empty() {
+                pkgs.extend(parse_requirements_txt(spec, location));
+            }
+            if line.contains(']') {
+                in_project_deps = false;
+            }
+            continue;
+        }
+        if in_poetry_deps {
+            if let Some((k, v)) = line.split_once('=') {
+                let name = k.trim().trim_matches('"').trim_matches('\'');
+                if name.eq_ignore_ascii_case("python") {
+                    continue;
+                }
+                let raw_ver = v
+                    .trim()
+                    .trim_matches('"')
+                    .trim_matches('\'')
+                    .trim_start_matches(['^', '~', '=', '>', '<'])
+                    .trim();
+                if !raw_ver.is_empty() && !raw_ver.starts_with('{') && raw_ver != "*" {
+                    pkgs.push(PackageAsset {
+                        ecosystem: "pypi".to_string(),
+                        purl: to_purl("pypi", name, raw_ver),
+                        name: name.to_string(),
+                        version: raw_ver.to_string(),
+                        location: location.to_string(),
+                    });
+                }
+            }
         }
     }
     pkgs

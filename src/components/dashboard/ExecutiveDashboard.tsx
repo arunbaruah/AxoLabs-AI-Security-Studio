@@ -18,6 +18,7 @@ import type {
 } from "../../types/audit";
 import {
   buildOwaspAsiMatrix,
+  buildOwaspMcpMatrix,
   severityBadgeClass,
   triggerTextDownload,
 } from "../../utils/auditMetrics";
@@ -51,6 +52,7 @@ export function ExecutiveDashboard({
 
   const score = scan?.overall_score ?? 100;
   const asiMatrix = buildOwaspAsiMatrix(findings);
+  const mcpMatrix = buildOwaspMcpMatrix(findings);
   const kevCount = findings.filter((f) => f.is_kev).length;
 
   const handleExport = async (format: ReportFormat) => {
@@ -226,6 +228,41 @@ export function ExecutiveDashboard({
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
           {asiMatrix.map((row) => (
+            <div
+              key={row.id}
+              className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-1.5"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-mono font-semibold text-slate-300">
+                  {row.id.replace("OWASP-", "")}
+                </span>
+                <span
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded border ${severityBadgeClass(
+                    row.maxSeverity
+                  )}`}
+                >
+                  {row.maxSeverity} ({row.count})
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 leading-snug">{row.name}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* OWASP MCP Top 10 (MCP01-MCP10) Heatmap */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-sky-400" />
+            <h3 className="text-sm font-semibold text-slate-200">
+              OWASP MCP Top 10 (MCP01–MCP10) Matrix
+            </h3>
+          </div>
+          <span className="text-xs text-slate-400">Frontier &amp; Remote MCP controls</span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
+          {mcpMatrix.map((row) => (
             <div
               key={row.id}
               className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-1.5"

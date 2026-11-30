@@ -39,7 +39,7 @@ rules:
     title: "Unpinned Dynamic Package Execution in MCP Server"
     category: AI_AGENT
     severity: MEDIUM
-    compliance: ["OWASP-ASI04", "OWASP-LLM03", "CIS-v8-2.1"]
+    compliance: ["OWASP-ASI04", "OWASP-MCP04", "OWASP-LLM03", "CIS-v8-2.1"]
     target:
       type: JSON_CONFIG
       file_patterns: ["*mcp*.json", "*claude_desktop_config.json"]
@@ -52,3 +52,83 @@ rules:
           not_regex: "@[0-9]+\\.[0-9]+\\.[0-9]+|==[0-9]+\\.[0-9]+"
     remediation:
       summary: "Pin MCP packages to an exact semantic version to prevent silent upstream supply-chain hijacking."
+
+  - id: AI-MCP-004
+    title: "Unencrypted HTTP Transport on Remote MCP Server"
+    category: AI_AGENT
+    severity: HIGH
+    compliance: ["OWASP-MCP07", "OWASP-ASI07", "OWASP-LLM05", "CIS-v8-3.10"]
+    target:
+      type: JSON_CONFIG
+      file_patterns: ["*mcp*.json", "*claude_desktop_config.json"]
+    match:
+      json_path: "$.mcpServers.*"
+      any_of:
+        - field: "url"
+          regex: "^http://"
+    remediation:
+      summary: "Migrate remote HTTP/SSE MCP server URLs to HTTPS/TLS 1.3 to prevent credential and prompt interception."
+
+  - id: AI-MCP-005
+    title: "Remote MCP Endpoint Missing Authentication Headers"
+    category: AI_AGENT
+    severity: HIGH
+    compliance: ["OWASP-MCP07", "OWASP-MCP02", "OWASP-ASI03", "CIS-v8-6.3"]
+    target:
+      type: JSON_CONFIG
+      file_patterns: ["*mcp*.json", "*claude_desktop_config.json"]
+    match:
+      json_path: "$.mcpServers.*"
+      any_of:
+        - field: "transport"
+          regex: "^(http|https|sse|streamable-http)$"
+    remediation:
+      summary: "Configure explicit Authorization / API-key headers sourced from a secret manager on all remote MCP endpoints."
+
+  - id: AI-MCP-006
+    title: "Unapproved or Shadow Remote MCP Domain"
+    category: AI_AGENT
+    severity: HIGH
+    compliance: ["OWASP-MCP09", "OWASP-ASI10", "OWASP-ASI04", "CIS-v8-2.5"]
+    target:
+      type: JSON_CONFIG
+      file_patterns: ["*mcp*.json", "*claude_desktop_config.json"]
+    match:
+      json_path: "$.mcpServers.*"
+      any_of:
+        - field: "domain"
+          regex: ".+"
+    remediation:
+      summary: "Restrict remote MCP connections to vetted, approved domains or explicitly register trusted domains in approvedDomains."
+
+  - id: AI-MCP-007
+    title: "Frontier SDK Exposed Plaintext API Key in .env or Agent Config"
+    category: SECRETS
+    severity: CRITICAL
+    compliance: ["OWASP-MCP01", "OWASP-ASI03", "OWASP-LLM02", "CIS-v8-3.11"]
+    target:
+      type: SECRET_SCAN
+      file_patterns: ["*.env*", "*mcp*.json", "*agent*.yaml", "*agent*.yml"]
+    match:
+      json_path: "$.env"
+      any_of:
+        - field: "provider"
+          regex: "(?i)(openai|anthropic|gemini|google|langchain|groq|apify)"
+    remediation:
+      summary: "Move Frontier AI SDK API keys out of plaintext .env and agent/MCP configs into OS Keychain / Stronghold vault."
+
+  - id: AI-AGT-001
+    title: "Agent Config Missing Loop Limit (max_iterations) or Token-Budget Circuit Breaker"
+    category: AI_AGENT
+    severity: MEDIUM
+    compliance: ["OWASP-ASI08", "OWASP-MCP10", "OWASP-LLM10", "CIS-v8-16.10"]
+    target:
+      type: YAML_AGENT_CONFIG
+      file_patterns: ["*agent*.yaml", "*agent*.yml", "*crew*.yaml", "*langgraph*.json"]
+    match:
+      json_path: "$"
+      any_of:
+        - field: "max_iterations"
+          not_regex: "^[1-9][0-9]*$"
+    remediation:
+      summary: "Define explicit max_iterations and token_budget/cost_budget circuit breakers in every autonomous agent configuration."

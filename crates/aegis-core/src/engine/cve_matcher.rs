@@ -87,6 +87,7 @@ pub fn match_purls_against_threat_intel(
     )?;
 
     let mut findings = Vec::new();
+    let mut seen_fingerprints = std::collections::HashSet::new();
 
     for asset in &telemetry.assets {
         let Some(ref purl) = asset.purl else {
@@ -134,7 +135,11 @@ pub fn match_purls_against_threat_intel(
             }
             .to_string();
 
-            let mut compliance = vec!["OWASP-ASI04".to_string(), "OWASP-LLM03".to_string()];
+            let mut compliance = vec![
+                "OWASP-ASI04".to_string(),
+                "OWASP-LLM03".to_string(),
+                "OWASP-MCP04".to_string(),
+            ];
             if is_kev {
                 compliance.push("CISA-KEV".to_string());
             }
@@ -154,11 +159,17 @@ pub fn match_purls_against_threat_intel(
                 .as_ref()
                 .map(|v| format!("Upgrade {pkg_name} to version >= {v} (remediates {cve_id})."));
 
+            let fingerprint =
+                compute_fingerprint(&cve_id, purl, asset.location.as_deref().unwrap_or(""));
+            if !seen_fingerprints.insert(fingerprint.clone()) {
+                continue;
+            }
+
             findings.push(FindingRecord {
                 finding_id: new_uuid_v7(),
                 scan_id: scan_id.to_string(),
                 asset_id: Some(asset.asset_id.clone()),
-                fingerprint: compute_fingerprint(&cve_id, purl, asset.location.as_deref().unwrap_or("")),
+                fingerprint,
                 rule_id: cve_id.clone(),
                 category: "SOFTWARE".to_string(),
                 title: format!(
@@ -218,6 +229,7 @@ mod tests {
                 mcp_servers: vec![],
                 ai_endpoints: vec![],
                 shadow_ai_packages: vec![],
+                agent_configs: vec![],
             },
             models: vec![],
             secrets: vec![],
@@ -252,5 +264,71 @@ mod tests {
         let kev = matches.iter().find(|f| f.rule_id == "CVE-2025-6514").expect("kev");
         assert!(kev.is_kev);
         assert_eq!(kev.severity, "CRITICAL");
+        assert!(kev.compliance_tags.contains(&"OWASP-MCP04".to_string()));
+    }
+
+    #[test]
+    fn test_frontier_sdk_cve_matching_and_deduplication() {
+        let db = DatabaseManager::open_in_memory().expect("db");
+        let assets = vec![
+            ("openai", "1.50.0", "pypi", "requirements.txt"),
+            ("openai", "1.50.0", "pypi", "requirements.txt"),
+            ("anthropic", "0.35.0", "pypi", "requirements.txt"),
+            ("google-genai", "0.2.0", "pypi", "requirements.txt"),
+            ("langgraph", "0.2.40", "pypi", "requirements.txt"),
+            ("crewai", "0.70.0", "pypi", "requirements.txt"),
+            ("autogen", "0.2.30", "pypi", "requirements.txt"),
+            ("pydantic-ai", "0.0.14", "pypi", "requirements.txt"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (name, ver, eco, loc))| AssetRecord {
+            asset_id: format!("f-{idx}"),
+            scan_id: "s-frontier".to_string(),
+            asset_type: if idx == 1 { "AI_AGENT" } else { "PACKAGE" }.to_string(),
+            name: name.to_string(),
+            version: Some(ver.to_string()),
+            purl: Some(format!("pkg:{eco}/{name}@{ver}")),
+            location: Some(loc.to_string()),
+            metadata_json: None,
+        })
+        .collect();
+
+        let telemetry = FullTelemetry {
+            scan_id: "s-frontier".to_string(),
+            os: OsTelemetry {
+                host_os: "windows".to_string(),
+                os_name: "Windows".to_string(),
+                os_version: "11".to_string(),
+                kernel_version: "10".to_string(),
+                hostname: "ws".to_string(),
+                current_user: "bob".to_string(),
+                home_dir: "C:\\Users\\bob".to_string(),
+                local_users: vec![],
+                admin_users: vec![],
+                disk_encryption: EncryptionStatus::Enabled,
+                disk_encryption_detail: "".to_string(),
+                firewall_status: FirewallStatus::Enabled,
+                firewall_detail: "".to_string(),
+                sudoers_nopasswd_entries: vec![],
+            },
+            sockets: vec![],
+            packages: vec![],
+            browser_extensions: vec![],
+            ai: AiDiscoveryTelemetry {
+                mcp_servers: vec![],
+                ai_endpoints: vec![],
+                shadow_ai_packages: vec![],
+                agent_configs: vec![],
+            },
+            models: vec![],
+            secrets: vec![],
+            assets,
+        };
+
+        let matches =
+            match_purls_against_threat_intel(&db.threat_conn, "s-frontier", &telemetry)
+                .expect("frontier matches");
+        assert_eq!(matches.len(), 7, "Duplicate openai asset should be deduplicated cleanly");
     }
 }

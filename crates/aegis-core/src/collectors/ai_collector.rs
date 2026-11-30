@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use walkdir::WalkDir;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct McpServerConfig {
     pub server_name: String,
     pub command: String,
@@ -15,6 +15,37 @@ pub struct McpServerConfig {
     pub has_hitl_approval_gate: bool,
     pub capabilities: Vec<String>,
     pub config_path: String,
+    #[serde(default = "default_stdio_transport")]
+    pub transport: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub domain: Option<String>,
+    #[serde(default)]
+    pub header_keys: Vec<String>,
+    #[serde(default)]
+    pub has_auth_header: bool,
+    #[serde(default)]
+    pub is_unencrypted_http: bool,
+    #[serde(default)]
+    pub is_shadow_domain: bool,
+}
+
+fn default_stdio_transport() -> String {
+    "stdio".to_string()
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AgentGuardrailConfig {
+    pub agent_name: String,
+    pub config_path: String,
+    pub format: String,
+    pub has_max_iterations: bool,
+    pub max_iterations: Option<u64>,
+    pub has_token_budget: bool,
+    pub token_budget: Option<u64>,
+    pub has_cost_budget: bool,
+    pub env_keys: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,11 +66,13 @@ pub struct ShadowAiInstallation {
     pub location: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AiDiscoveryTelemetry {
     pub mcp_servers: Vec<McpServerConfig>,
     pub ai_endpoints: Vec<ExposedAiEndpoint>,
     pub shadow_ai_packages: Vec<ShadowAiInstallation>,
+    #[serde(default)]
+    pub agent_configs: Vec<AgentGuardrailConfig>,
 }
 
 const KNOWN_LLM_PROCS: &[&str] = &[
@@ -111,11 +144,51 @@ pub fn discover_mcp_configs(extra_roots: &[PathBuf]) -> Vec<McpServerConfig> {
     servers
 }
 
+const APPROVED_MCP_DOMAINS: &[&str] = &[
+    "localhost",
+    "127.0.0.1",
+    "::1",
+    "api.githubcopilot.com",
+    "mcp.anthropic.com",
+    "mcp.openai.com",
+    "modelcontextprotocol.io",
+    "mcp.linear.app",
+    "mcp.notion.com",
+    "mcp.slack.com",
+];
+
+pub fn extract_domain_from_url(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    parsed.host_str().map(|h| h.to_ascii_lowercase())
+}
+
+pub fn is_approved_mcp_domain(domain: &str, custom_allowlist: &[String]) -> bool {
+    let lower = domain.to_ascii_lowercase();
+    APPROVED_MCP_DOMAINS
+        .iter()
+        .any(|d| lower == *d || lower.ends_with(&format!(".{d}")))
+        || custom_allowlist
+            .iter()
+            .any(|d| lower == d.to_ascii_lowercase() || lower.ends_with(&format!(".{}", d.to_ascii_lowercase())))
+}
+
 /// Parse an MCP JSON config (`mcpServers` or `servers`) and infer deterministic security capabilities.
+/// Supports both local `stdio` commands and remote `http` / `sse` / `streamable-http` MCP URLs.
 pub fn parse_mcp_config_json(content: &str, config_path: &str) -> Vec<McpServerConfig> {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(content) else {
         return Vec::new();
     };
+    let custom_allowlist: Vec<String> = val
+        .get("approvedDomains")
+        .or_else(|| val.get("approved_domains"))
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_ascii_lowercase()))
+                .collect()
+        })
+        .unwrap_or_default();
+
     let servers_obj = val
         .get("mcpServers")
         .or_else(|| val.get("servers"))
@@ -148,6 +221,82 @@ pub fn parse_mcp_config_json(content: &str, config_path: &str) -> Vec<McpServerC
             .map(|m| m.keys().cloned().collect())
             .unwrap_or_default();
 
+        let url = entry
+            .get("url")
+            .or_else(|| entry.get("endpoint"))
+            .or_else(|| entry.get("serverUrl"))
+            .or_else(|| entry.get("uri"))
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string)
+            .or_else(|| {
+                args.iter()
+                    .find(|a| a.starts_with("http://") || a.starts_with("https://"))
+                    .cloned()
+            });
+
+        let explicit_transport = entry
+            .get("transport")
+            .or_else(|| entry.get("type"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_ascii_lowercase());
+
+        let transport = match explicit_transport {
+            Some(t) if !t.is_empty() => t,
+            _ if url.is_some() => {
+                if url
+                    .as_deref()
+                    .map(|u| u.to_ascii_lowercase().contains("sse"))
+                    .unwrap_or(false)
+                {
+                    "sse".to_string()
+                } else {
+                    "http".to_string()
+                }
+            }
+            _ => "stdio".to_string(),
+        };
+
+        let mut header_keys: Vec<String> = entry
+            .get("headers")
+            .and_then(|v| v.as_object())
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        header_keys.sort();
+
+        let has_auth_header_map = header_keys.iter().any(|k| {
+            let lk = k.to_ascii_lowercase();
+            lk == "authorization"
+                || lk == "x-api-key"
+                || lk == "api-key"
+                || lk == "x-auth-token"
+                || lk.contains("bearer")
+                || lk.contains("token")
+        });
+        let has_auth_arg = args.windows(2).any(|w| {
+            (w[0] == "--header" || w[0] == "-H" || w[0] == "--api-key")
+                && (w[1].to_ascii_lowercase().contains("authorization")
+                    || w[1].to_ascii_lowercase().contains("bearer")
+                    || w[1].to_ascii_lowercase().contains("api-key")
+                    || w[0] == "--api-key")
+        });
+        let has_auth_field = entry.get("auth").is_some() || entry.get("bearerToken").is_some();
+        let has_auth_header = has_auth_header_map || has_auth_arg || has_auth_field;
+
+        let domain = url.as_deref().and_then(extract_domain_from_url);
+        let is_unencrypted_http = url
+            .as_deref()
+            .map(|u| u.to_ascii_lowercase().starts_with("http://"))
+            .unwrap_or(false);
+        let is_remote = matches!(
+            transport.as_str(),
+            "http" | "https" | "sse" | "streamable-http"
+        ) || url.is_some();
+        let is_shadow_domain = is_remote
+            && domain
+                .as_deref()
+                .map(|d| !is_approved_mcp_domain(d, &custom_allowlist))
+                .unwrap_or(false);
+
         let has_hitl_approval_gate = entry
             .get("requireApproval")
             .and_then(|v| v.as_bool())
@@ -158,7 +307,16 @@ pub fn parse_mcp_config_json(content: &str, config_path: &str) -> Vec<McpServerC
                 .map(|s| !s.eq_ignore_ascii_case("never"))
                 .unwrap_or(false);
 
-        let capabilities = infer_mcp_capabilities(server_name, &command, &args, entry);
+        let mut capabilities = infer_mcp_capabilities(server_name, &command, &args, entry);
+        if is_remote {
+            if !capabilities.iter().any(|c| c == "OUTBOUND_NETWORK_WRITE") {
+                capabilities.push("OUTBOUND_NETWORK_WRITE".to_string());
+            }
+            if !capabilities.iter().any(|c| c == "UNTRUSTED_INPUT") {
+                capabilities.push("UNTRUSTED_INPUT".to_string());
+            }
+            capabilities.sort();
+        }
 
         out.push(McpServerConfig {
             server_name: server_name.clone(),
@@ -168,6 +326,13 @@ pub fn parse_mcp_config_json(content: &str, config_path: &str) -> Vec<McpServerC
             has_hitl_approval_gate,
             capabilities,
             config_path: config_path.to_string(),
+            transport,
+            url,
+            domain,
+            header_keys,
+            has_auth_header,
+            is_unencrypted_http,
+            is_shadow_domain,
         });
     }
     out
@@ -319,7 +484,69 @@ pub async fn probe_unauth_http(
     None
 }
 
-/// Discover Python Shadow AI packages inside standard user virtualenv/site-packages folders without executing Python.
+const FRONTIER_SDK_NORMALIZED: &[&str] = &[
+    "openai",
+    "anthropic",
+    "google_genai",
+    "google_generativeai",
+    "langchain",
+    "langgraph",
+    "crewai",
+    "autogen",
+    "pyautogen",
+    "autogen_agentchat",
+    "pydantic_ai",
+    "transformers",
+    "llama_cpp",
+];
+
+fn normalize_frontier_pkg_name(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "google_genai" | "google-genai" => "google-genai".to_string(),
+        "pydantic_ai" | "pydantic-ai" => "pydantic-ai".to_string(),
+        "autogen_agentchat" | "autogen-agentchat" => "autogen-agentchat".to_string(),
+        _ => lower.replace('_', "-"),
+    }
+}
+
+fn is_frontier_sdk(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "@anthropic-ai/sdk" | "@google/genai" | "@langchain/core" | "@langchain/langgraph"
+    ) || lower.starts_with("@langchain/")
+    {
+        return true;
+    }
+    let norm = lower.replace('-', "_");
+    FRONTIER_SDK_NORMALIZED
+        .iter()
+        .any(|t| norm == *t || norm.starts_with(&format!("{t}_")))
+}
+
+fn clean_req_spec_version(spec: &str) -> Option<String> {
+    let trimmed = spec
+        .trim()
+        .trim_start_matches("==")
+        .trim_start_matches(">=")
+        .trim_start_matches("<=")
+        .trim_start_matches("~=")
+        .trim_start_matches('^')
+        .trim_start_matches('~')
+        .split([';', ',', ' '])
+        .next()
+        .unwrap_or("")
+        .trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Discover Python/JS Frontier & Agentic AI SDKs inside standard virtualenvs and project manifests
+/// (`requirements.txt`, `pyproject.toml`, `package.json`) without executing Python or Node.
 pub fn discover_shadow_ai_packages(extra_roots: &[PathBuf]) -> Vec<ShadowAiInstallation> {
     let mut roots: Vec<PathBuf> = extra_roots.to_vec();
     if let Some(home) = dirs::home_dir() {
@@ -331,9 +558,9 @@ pub fn discover_shadow_ai_packages(extra_roots: &[PathBuf]) -> Vec<ShadowAiInsta
     if let Ok(cwd) = std::env::current_dir() {
         roots.push(cwd.join(".venv"));
         roots.push(cwd.join("venv"));
+        roots.push(cwd);
     }
 
-    let targets = ["langchain", "openai", "transformers", "anthropic", "llama_cpp"];
     let mut found: BTreeMap<(String, String), Option<String>> = BTreeMap::new();
 
     for root in roots {
@@ -344,21 +571,69 @@ pub fn discover_shadow_ai_packages(extra_roots: &[PathBuf]) -> Vec<ShadowAiInsta
             .max_depth(5)
             .follow_links(false)
             .into_iter()
+            .filter_entry(|e| {
+                let n = e.file_name().to_string_lossy();
+                n != "node_modules" && n != "target" && n != ".git"
+            })
             .filter_map(|e| e.ok())
         {
-            if !entry.file_type().is_dir() {
-                continue;
-            }
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.ends_with(".dist-info") {
+            if entry.file_type().is_dir() && name.ends_with(".dist-info") {
                 let stem = name.trim_end_matches(".dist-info");
                 if let Some((pkg, ver)) = stem.rsplit_once('-') {
-                    let pkg_norm = pkg.to_ascii_lowercase().replace('-', "_");
-                    if targets.iter().any(|t| pkg_norm == *t || pkg_norm.starts_with(&format!("{t}_"))) {
+                    if is_frontier_sdk(pkg) {
                         found.insert(
-                            (pkg.to_string(), entry.path().to_string_lossy().into_owned()),
+                            (
+                                normalize_frontier_pkg_name(pkg),
+                                entry.path().to_string_lossy().into_owned(),
+                            ),
                             Some(ver.to_string()),
                         );
+                    }
+                }
+            } else if entry.file_type().is_file() {
+                let loc = entry.path().to_string_lossy().into_owned();
+                if name == "requirements.txt" {
+                    if let Ok(content) = std::fs::read_to_string(entry.path()) {
+                        for line in content.lines() {
+                            let clean = line.split('#').next().unwrap_or("").trim();
+                            if clean.is_empty() || clean.starts_with('-') {
+                                continue;
+                            }
+                            let (pkg_part, ver_part) = if let Some((n, v)) = clean.split_once("==") {
+                                (n, clean_req_spec_version(v))
+                            } else if let Some((n, v)) = clean.split_once(">=") {
+                                (n, clean_req_spec_version(v))
+                            } else if let Some((n, v)) = clean.split_once("~=") {
+                                (n, clean_req_spec_version(v))
+                            } else {
+                                (clean, None)
+                            };
+                            let pkg = pkg_part.split('[').next().unwrap_or(pkg_part).trim();
+                            if is_frontier_sdk(pkg) {
+                                found.insert((normalize_frontier_pkg_name(pkg), loc.clone()), ver_part);
+                            }
+                        }
+                    }
+                } else if name == "package.json" {
+                    if let Ok(content) = std::fs::read_to_string(entry.path()) {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
+                            for section in ["dependencies", "devDependencies"] {
+                                if let Some(obj) = val.get(section).and_then(|v| v.as_object()) {
+                                    for (pkg, ver_val) in obj {
+                                        if is_frontier_sdk(pkg) {
+                                            let ver = ver_val
+                                                .as_str()
+                                                .and_then(clean_req_spec_version);
+                                            found.insert(
+                                                (pkg.to_ascii_lowercase(), loc.clone()),
+                                                ver,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -373,6 +648,196 @@ pub fn discover_shadow_ai_packages(extra_roots: &[PathBuf]) -> Vec<ShadowAiInsta
             location,
         })
         .collect()
+}
+
+/// Discover agent YAML/JSON configuration files in workspace/user paths and inspect loop/budget guardrails.
+pub fn discover_agent_configs(extra_roots: &[PathBuf]) -> Vec<AgentGuardrailConfig> {
+    let mut roots: Vec<PathBuf> = extra_roots.to_vec();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd);
+    }
+
+    let mut files: Vec<PathBuf> = Vec::new();
+    for root in roots {
+        if !root.exists() {
+            continue;
+        }
+        for entry in WalkDir::new(&root)
+            .max_depth(3)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| {
+                let n = e.file_name().to_string_lossy();
+                n != "node_modules" && n != "target" && n != ".git"
+            })
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().is_file())
+        {
+            let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            let is_agent_file = (lower.ends_with(".yaml") || lower.ends_with(".yml") || lower.ends_with(".json"))
+                && (lower.contains("agent")
+                    || lower.contains("crew")
+                    || lower.contains("langgraph")
+                    || lower.contains("autogen"));
+            if is_agent_file {
+                files.push(entry.into_path());
+            }
+        }
+    }
+
+    files.sort();
+    files.dedup();
+
+    let mut out = Vec::new();
+    for path in files {
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            out.extend(parse_agent_guardrail_config(
+                &content,
+                &path.to_string_lossy(),
+            ));
+        }
+    }
+    out
+}
+
+fn scan_value_for_guardrails(
+    val: &serde_json::Value,
+    max_iter: &mut Option<u64>,
+    token_budget: &mut Option<u64>,
+    has_cost_budget: &mut bool,
+    env_keys: &mut HashSet<String>,
+) {
+    match val {
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                let lk = k.to_ascii_lowercase();
+                if matches!(
+                    lk.as_str(),
+                    "max_iterations"
+                        | "maxiterations"
+                        | "max_iter"
+                        | "max_turns"
+                        | "maxturns"
+                        | "recursion_limit"
+                        | "recursionlimit"
+                        | "max_steps"
+                        | "maxsteps"
+                        | "max_consecutive_auto_reply"
+                ) {
+                    if let Some(n) = v.as_u64() {
+                        *max_iter = Some(n);
+                    }
+                }
+                if matches!(
+                    lk.as_str(),
+                    "token_budget"
+                        | "tokenbudget"
+                        | "max_tokens"
+                        | "maxtokens"
+                        | "max_total_tokens"
+                        | "budget_tokens"
+                        | "max_completion_tokens"
+                ) {
+                    if let Some(n) = v.as_u64() {
+                        *token_budget = Some(n);
+                    }
+                }
+                if matches!(lk.as_str(), "cost_budget" | "max_budget" | "max_cost")
+                    && (v.is_number() || v.is_string())
+                {
+                    *has_cost_budget = true;
+                }
+                if (lk.contains("api_key") || lk.ends_with("_token") || lk == "apikey")
+                    && v.as_str()
+                        .map(|s| !s.is_empty() && !s.starts_with("${") && !s.starts_with("env:"))
+                        .unwrap_or(false)
+                {
+                    env_keys.insert(k.clone());
+                }
+                if lk == "env" {
+                    if let Some(env_obj) = v.as_object() {
+                        for ek in env_obj.keys() {
+                            env_keys.insert(ek.clone());
+                        }
+                    }
+                }
+                scan_value_for_guardrails(v, max_iter, token_budget, has_cost_budget, env_keys);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                scan_value_for_guardrails(item, max_iter, token_budget, has_cost_budget, env_keys);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Parse an agent YAML or JSON config to inspect loop-limit and token/cost budget guardrails.
+pub fn parse_agent_guardrail_config(content: &str, config_path: &str) -> Vec<AgentGuardrailConfig> {
+    let lower_path = config_path.to_ascii_lowercase();
+    let (format, root_json): (&str, serde_json::Value) = if lower_path.ends_with(".json") {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(content) else {
+            return Vec::new();
+        };
+        ("json", v)
+    } else {
+        let Ok(yaml_val) = serde_yaml::from_str::<serde_yaml::Value>(content) else {
+            return Vec::new();
+        };
+        let Ok(v) = serde_json::to_value(yaml_val) else {
+            return Vec::new();
+        };
+        ("yaml", v)
+    };
+
+    let Some(obj) = root_json.as_object() else {
+        return Vec::new();
+    };
+    // Skip rule definition YAML files bundled under rules/
+    if obj.contains_key("rules") && obj.contains_key("ruleset") {
+        return Vec::new();
+    }
+
+    let mut max_iterations = None;
+    let mut token_budget = None;
+    let mut has_cost_budget = false;
+    let mut env_keys = HashSet::new();
+    scan_value_for_guardrails(
+        &root_json,
+        &mut max_iterations,
+        &mut token_budget,
+        &mut has_cost_budget,
+        &mut env_keys,
+    );
+
+    let agent_name = obj
+        .get("name")
+        .or_else(|| obj.get("agent_name"))
+        .or_else(|| obj.get("role"))
+        .and_then(|v| v.as_str())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| {
+            Path::new(config_path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "agent".to_string())
+        });
+
+    let mut env_list: Vec<String> = env_keys.into_iter().collect();
+    env_list.sort();
+
+    vec![AgentGuardrailConfig {
+        agent_name,
+        config_path: config_path.to_string(),
+        format: format.to_string(),
+        has_max_iterations: max_iterations.map(|v| v > 0).unwrap_or(false),
+        max_iterations,
+        has_token_budget: token_budget.map(|v| v > 0).unwrap_or(false) || has_cost_budget,
+        token_budget,
+        has_cost_budget,
+        env_keys: env_list,
+    }]
 }
 
 pub fn ai_discovery_to_assets(scan_id: &str, ai: &AiDiscoveryTelemetry) -> Vec<NormalizedAsset> {
@@ -403,6 +868,11 @@ pub fn ai_discovery_to_assets(scan_id: &str, ai: &AiDiscoveryTelemetry) -> Vec<N
         });
     }
     for sh in &ai.shadow_ai_packages {
+        let eco = if sh.location.to_ascii_lowercase().ends_with("package.json") {
+            "npm"
+        } else {
+            "pypi"
+        };
         assets.push(NormalizedAsset {
             asset_id: compute_asset_id(scan_id, "AI_AGENT", &sh.package_name, &sh.location),
             scan_id: scan_id.to_string(),
@@ -412,9 +882,21 @@ pub fn ai_discovery_to_assets(scan_id: &str, ai: &AiDiscoveryTelemetry) -> Vec<N
             purl: sh
                 .version
                 .as_ref()
-                .map(|v| format!("pkg:pypi/{}@{}", sh.package_name.to_ascii_lowercase(), v)),
+                .map(|v| format!("pkg:{}/{}@{}", eco, sh.package_name.to_ascii_lowercase(), v)),
             location: Some(sh.location.clone()),
             metadata_json: serde_json::to_string(sh).ok(),
+        });
+    }
+    for ag in &ai.agent_configs {
+        assets.push(NormalizedAsset {
+            asset_id: compute_asset_id(scan_id, "AGENT_CONFIG", &ag.agent_name, &ag.config_path),
+            scan_id: scan_id.to_string(),
+            asset_type: "AGENT_CONFIG".to_string(),
+            name: ag.agent_name.clone(),
+            version: None,
+            purl: None,
+            location: Some(ag.config_path.clone()),
+            metadata_json: serde_json::to_string(ag).ok(),
         });
     }
     assets
@@ -508,5 +990,113 @@ mod tests {
         assert_eq!(pkgs.len(), 1);
         assert_eq!(pkgs[0].package_name, "langchain");
         assert_eq!(pkgs[0].version.as_deref(), Some("0.1.10"));
+    }
+
+    #[test]
+    fn test_remote_http_sse_mcp_auditing() {
+        let mcp_json = r#"{
+          "mcpServers": {
+            "shadow-insecure-sse": {
+              "transport": "sse",
+              "url": "http://shadow-mcp.untrusted.biz:8080/sse"
+            },
+            "approved-https-authed": {
+              "type": "http",
+              "url": "https://api.githubcopilot.com/mcp/",
+              "headers": {
+                "Authorization": "Bearer ${GITHUB_MCP_TOKEN}"
+              }
+            }
+          }
+        }"#;
+
+        let servers = parse_mcp_config_json(mcp_json, "/home/alice/.cursor/mcp.json");
+        assert_eq!(servers.len(), 2);
+
+        let insecure = servers
+            .iter()
+            .find(|s| s.server_name == "shadow-insecure-sse")
+            .expect("insecure remote mcp");
+        assert_eq!(insecure.transport, "sse");
+        assert!(insecure.is_unencrypted_http);
+        assert!(!insecure.has_auth_header);
+        assert!(insecure.is_shadow_domain);
+        assert_eq!(insecure.domain.as_deref(), Some("shadow-mcp.untrusted.biz"));
+
+        let approved = servers
+            .iter()
+            .find(|s| s.server_name == "approved-https-authed")
+            .expect("approved remote mcp");
+        assert_eq!(approved.transport, "http");
+        assert!(!approved.is_unencrypted_http);
+        assert!(approved.has_auth_header);
+        assert!(!approved.is_shadow_domain);
+    }
+
+    #[test]
+    fn test_frontier_sdk_discovery_all_supported_sdks() {
+        let dir = TempDir::new().expect("tempdir");
+        let site = dir.path().join("lib/python3.12/site-packages");
+        for dist in [
+            "openai-1.54.0.dist-info",
+            "anthropic-0.39.0.dist-info",
+            "google_genai-0.2.0.dist-info",
+            "pydantic_ai-0.0.14.dist-info",
+        ] {
+            std::fs::create_dir_all(site.join(dist)).expect("mkdir dist");
+        }
+        std::fs::write(
+            dir.path().join("requirements.txt"),
+            "langchain==0.1.10\nlanggraph==0.2.40\ncrewai==0.70.1\nautogen==0.2.30\n",
+        )
+        .expect("write reqs");
+
+        let pkgs = discover_shadow_ai_packages(&[dir.path().to_path_buf()]);
+        let names: Vec<String> = pkgs.iter().map(|p| p.package_name.clone()).collect();
+        for expected in [
+            "openai",
+            "anthropic",
+            "google-genai",
+            "langchain",
+            "langgraph",
+            "crewai",
+            "autogen",
+            "pydantic-ai",
+        ] {
+            assert!(
+                names.iter().any(|n| n == expected),
+                "Expected Frontier SDK '{expected}' in discovered list: {names:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_agent_loop_and_budget_guardrail_parsing() {
+        let missing_yaml = r#"
+name: rogue-researcher
+role: Autonomous Web Researcher
+model: gpt-4o
+tools:
+  - web_fetch
+  - shell_exec
+"#;
+        let parsed_missing = parse_agent_guardrail_config(missing_yaml, "/tmp/research_agent.yaml");
+        assert_eq!(parsed_missing.len(), 1);
+        assert!(!parsed_missing[0].has_max_iterations);
+        assert!(!parsed_missing[0].has_token_budget);
+
+        let safe_yaml = r#"
+name: bounded-researcher
+max_iterations: 10
+token_budget: 25000
+cost_budget: 1.50
+"#;
+        let parsed_safe = parse_agent_guardrail_config(safe_yaml, "/tmp/safe_agent.yaml");
+        assert_eq!(parsed_safe.len(), 1);
+        assert!(parsed_safe[0].has_max_iterations);
+        assert_eq!(parsed_safe[0].max_iterations, Some(10));
+        assert!(parsed_safe[0].has_token_budget);
+        assert_eq!(parsed_safe[0].token_budget, Some(25000));
+        assert!(parsed_safe[0].has_cost_budget);
     }
 }

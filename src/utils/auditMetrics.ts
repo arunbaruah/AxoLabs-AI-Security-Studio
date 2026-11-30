@@ -21,6 +21,19 @@ const OWASP_ASI_LIST: Array<[string, string]> = [
   ["OWASP-ASI10", "Rogue Agents & Shadow AI"],
 ];
 
+const OWASP_MCP_LIST: Array<[string, string]> = [
+  ["OWASP-MCP01", "Token Mismanagement & Secret Exposure"],
+  ["OWASP-MCP02", "Privilege Escalation via Scope Creep"],
+  ["OWASP-MCP03", "Tool Poisoning & Rug Pulls"],
+  ["OWASP-MCP04", "Software Supply Chain & Dependency Attacks"],
+  ["OWASP-MCP05", "Command Injection & Arbitrary Execution"],
+  ["OWASP-MCP06", "Prompt Injection via Contextual Data"],
+  ["OWASP-MCP07", "Insufficient Authentication & Encryption"],
+  ["OWASP-MCP08", "Lack of Audit & Telemetry Logging"],
+  ["OWASP-MCP09", "Shadow MCP Servers & Unapproved Domains"],
+  ["OWASP-MCP10", "Context Over-Sharing & Unbounded Loops"],
+];
+
 const SEV_RANK: Record<string, number> = {
   PASS: 0,
   INFO: 1,
@@ -30,8 +43,11 @@ const SEV_RANK: Record<string, number> = {
   CRITICAL: 5,
 };
 
-export function buildOwaspAsiMatrix(findings: FindingRecord[]): OwaspAsiRow[] {
-  return OWASP_ASI_LIST.map(([id, name]) => {
+function buildComplianceMatrix(
+  findings: FindingRecord[],
+  entries: Array<[string, string]>
+): OwaspAsiRow[] {
+  return entries.map(([id, name]) => {
     const matched = findings.filter((f) =>
       f.compliance_tags.some((t) => t.toUpperCase().includes(id))
     );
@@ -50,6 +66,14 @@ export function buildOwaspAsiMatrix(findings: FindingRecord[]): OwaspAsiRow[] {
     }
     return { id, name, count: matched.length, maxSeverity };
   });
+}
+
+export function buildOwaspAsiMatrix(findings: FindingRecord[]): OwaspAsiRow[] {
+  return buildComplianceMatrix(findings, OWASP_ASI_LIST);
+}
+
+export function buildOwaspMcpMatrix(findings: FindingRecord[]): OwaspAsiRow[] {
+  return buildComplianceMatrix(findings, OWASP_MCP_LIST);
 }
 
 export function buildAttackPathFlow(

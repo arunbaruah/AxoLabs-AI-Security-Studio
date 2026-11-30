@@ -129,6 +129,13 @@ pub fn scan_default_secret_locations(extra_roots: &[PathBuf]) -> Vec<SecretFindi
 }
 
 fn is_secret_target_filename(fname: &str) -> bool {
+    let lower = fname.to_ascii_lowercase();
+    let is_agent_cfg = (lower.ends_with(".yaml") || lower.ends_with(".yml") || lower.ends_with(".json"))
+        && (lower.contains("agent")
+            || lower.contains("crew")
+            || lower.contains("langgraph")
+            || lower.contains("autogen"));
+
     fname == ".env"
         || fname.starts_with(".env.")
         || fname.ends_with("mcp.json")
@@ -136,6 +143,7 @@ fn is_secret_target_filename(fname: &str) -> bool {
         || fname == ".bash_history"
         || fname == ".zsh_history"
         || fname == "ConsoleHost_history.txt"
+        || is_agent_cfg
 }
 
 pub fn scan_file_for_secrets(path: &Path) -> Vec<SecretFinding> {
