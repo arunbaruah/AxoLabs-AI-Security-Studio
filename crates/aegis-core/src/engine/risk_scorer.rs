@@ -1,6 +1,6 @@
 use crate::db::{AttackPathRecord, FindingRecord, SuppressionRecord};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RiskSummary {
@@ -33,6 +33,7 @@ pub fn compute_risk_summary(
     let mut kev_count = 0i64;
     let mut suppressed_count = 0i64;
     let mut penalty = 0.0_f64;
+    let mut rule_seen_counts: HashMap<&str, u32> = HashMap::new();
 
     for f in findings {
         if active_suppressed.contains(f.fingerprint.as_str()) {
@@ -75,7 +76,22 @@ pub fn compute_risk_summary(
             1.0
         };
 
-        penalty += base_weight * epss_mult * exposure_mult + kev_bonus;
+        // Diminishing weight for repeated non-CRITICAL/non-KEV occurrences of the same rule
+        // (e.g. many browser extensions matching OS-EXT-001), while keeping CRITICAL/KEV full weight.
+        let seen = rule_seen_counts.entry(f.rule_id.as_str()).or_insert(0);
+        let repeat_mult = if f.severity == "CRITICAL" || f.is_kev {
+            1.0
+        } else {
+            match *seen {
+                0 => 1.0,
+                1 => 0.5,
+                2 => 0.25,
+                _ => 0.125,
+            }
+        };
+        *seen += 1;
+
+        penalty += base_weight * epss_mult * exposure_mult * repeat_mult + kev_bonus;
     }
 
     // Attack paths compound risk significantly
@@ -137,5 +153,23 @@ mod tests {
         assert_eq!(summary.high_count, 0);
         assert_eq!(summary.kev_count, 1);
         assert!(summary.overall_score < 80);
+    }
+
+    #[test]
+    fn test_repeated_medium_hygiene_rule_applies_diminishing_weight() {
+        let mut findings = Vec::new();
+        for i in 0..14 {
+            let mut f = sample_finding(&format!("ext-{i}"), "MEDIUM", false);
+            f.rule_id = "OS-EXT-001".to_string();
+            f.epss_score = Some(0.12);
+            findings.push(f);
+        }
+        let summary = compute_risk_summary(&findings, &[], &[], 500);
+        assert_eq!(summary.medium_count, 14);
+        assert!(
+            summary.overall_score >= 80,
+            "14 Medium browser extension findings alone should not drop score below 80, got {}",
+            summary.overall_score
+        );
     }
 }

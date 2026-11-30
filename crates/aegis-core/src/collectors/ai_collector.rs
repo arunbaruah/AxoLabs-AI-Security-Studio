@@ -794,8 +794,18 @@ pub fn parse_agent_guardrail_config(content: &str, config_path: &str) -> Vec<Age
     let Some(obj) = root_json.as_object() else {
         return Vec::new();
     };
-    // Skip rule definition YAML files bundled under rules/
-    if obj.contains_key("rules") && obj.contains_key("ruleset") {
+    // Skip rule definition YAML files (e.g. src-tauri/rules/ai_mcp_agents.yaml)
+    let is_rule_definition_file = obj.contains_key("rules")
+        && (obj.contains_key("ruleset")
+            || obj
+                .get("rules")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .any(|item| item.get("id").is_some() && item.get("match").is_some())
+                })
+                .unwrap_or(false));
+    if is_rule_definition_file {
         return Vec::new();
     }
 
@@ -1098,5 +1108,18 @@ cost_budget: 1.50
         assert!(parsed_safe[0].has_token_budget);
         assert_eq!(parsed_safe[0].token_budget, Some(25000));
         assert!(parsed_safe[0].has_cost_budget);
+
+        let rules_yaml = r#"
+rules:
+  - id: AI-MCP-001
+    title: "Test Rule"
+    match:
+      json_path: "$.mcpServers.*"
+"#;
+        assert!(
+            parse_agent_guardrail_config(rules_yaml, "src-tauri/rules/ai_mcp_agents.yaml")
+                .is_empty(),
+            "YAML rule definition files must not be flagged as agent configs"
+        );
     }
 }
