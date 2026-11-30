@@ -158,3 +158,13 @@
 - **Verification:**
   - `npx.cmd tsc --noEmit` & `npm.cmd run build`: passed (0 errors, 2.99s)
   - `node --test tests/frontend_metrics.test.ts`: 4/4 TypeScript tests passed
+
+### User Guide & Interactive Testing Manual — `[x] COMPLETED`
+- **Timestamp:** 2026-11-30T16:40:30+05:30
+- **Files Created/Modified:**
+  - `docs/USER_GUIDE.md` (9-section walkthrough covering Community vs. Enterprise editions, Host Security Score & OWASP `ASI01–ASI10` / `MCP01–MCP10` matrices, Findings Guided Remediation, Attack Paths & Drift View, Pre-Flight Config/Agentic App & Sharded Lazarus Inspector, AI Vault / `org_policy.yaml` / `AXO1` Licensing, Export Engine & AI-BOM, `axolabs-audit` CLI reference, and 10-minute QA verification checklist)
+  - `docs/screenshots/01-dashboard-overview.png` through `docs/screenshots/09-export-dialog-and-report.png` (9 sanitized 1440px Retina dark-mode screenshots captured from the live React UI using synthetic fixtures)
+  - `README.md` (added top link to `docs/USER_GUIDE.md`)
+- **Verification:**
+  - Verified all 9 PNG screenshots in `docs/USER_GUIDE.md` exist, carry valid PNG headers, and show zero private keys/personal files/real hostnames
+  - Verified `README.md` link target exists

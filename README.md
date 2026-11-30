@@ -2,6 +2,8 @@
 
 Local-First Host & AI Security Audit Platform (Rust + Tauri v2 + React/TypeScript).
 
+> **New to AxoLabs AI Security Studio?** Read the complete [**User Guide & Interactive Testing Manual**](docs/USER_GUIDE.md) for walkthroughs, annotated screenshots, and a 10-minute QA self-test checklist.
+
 ## Key Capabilities
 - **Host, Network & Software Collectors:** Unprivileged OS posture checks (BitLocker/FileVault/LUKS, Firewall, Admin/Sudoers), listening TCP/UDP socket enumeration, PURL software & lockfile inventory (`Cargo.lock`, `package-lock.json`, `package.json`, `requirements.txt`, `pyproject.toml`), and Chrome/Edge/Firefox browser extension auditing with WebExtension `_locales` i18n resolution.
 - **Frontier AI & MCP Coverage:**
