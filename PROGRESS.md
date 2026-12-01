@@ -168,3 +168,4 @@
 - **Verification:**
   - Verified all 9 PNG screenshots in `docs/USER_GUIDE.md` exist, carry valid PNG headers, and show zero private keys/personal files/real hostnames
   - Verified `README.md` link target exists
+  - Rendered formatted PDF edition (`docs/USER_GUIDE.pdf`, 16 A4 pages, ~2.96 MB) with embedded screenshots, TOC anchors, and wrapped code blocks; linked from `README.md`.
